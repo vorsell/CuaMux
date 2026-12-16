@@ -2,8 +2,8 @@
 function Add-TreeParameters($request,$bound){
     $keys=@('Snapshot','Refresh','Offset')
     switch($request.action){
-        {$_ -in 'acquire','target'} {$keys=@('NoProbe','ForceProbe')}
-        'info' {$keys=@('ForceProbe')}
+        {$_ -in 'acquire','target'} {$keys=@('NoProbe','ForceProbe','ProbeMode','ProbeTimeoutMs')}
+        'info' {$keys=@('ForceProbe','ProbeTimeoutMs')}
         'run' {$keys=@('Summary')}
         'click' {$keys=@('Snapshot','Id')}
         'set' {$keys=@('Snapshot','Id','Value')}
@@ -17,13 +17,14 @@ function Add-TreeParameters($request,$bound){
     }
     if($request.action -eq 'snapshot' -and $bound.ContainsKey('Count')){throw 'BAD_SNAPSHOT_OPTIONS'}
     if($request.action -in 'tree','find','element'){$keys+='Bounds'}
-    foreach($key in 'Regex','CaseSensitive','From','Summary','Drop','Clear','Bounds','ForceProbe','NoProbe','Snapshot','Refresh','Node','Depth','MaxChildren','MaxNodes','Offset','Raw','Id','Name','Value','Role','State','Exact','Interactive','Path','Field'){
+    foreach($key in 'Regex','CaseSensitive','From','Summary','Drop','Clear','Bounds','ForceProbe','NoProbe','ProbeMode','ProbeTimeoutMs','Snapshot','Refresh','Node','Depth','MaxChildren','MaxNodes','Offset','Raw','Id','Name','Value','Role','State','Exact','Interactive','Path','Field'){
         if($bound.ContainsKey($key) -and $key -notin $keys){throw 'BAD_TREE_ACTION'}
     }
     foreach($key in $keys){
         if(!$bound.ContainsKey($key)){continue}
         $name=if($key -eq 'Snapshot'){'snapshotId'}else{$key.Substring(0,1).ToLowerInvariant()+$key.Substring(1)}
         $v=$bound[$key]
+        if($key -eq 'ProbeMode'){$v=$v.ToLowerInvariant()}
         if($v -is [switch]){$v=$v.IsPresent}
         $request[$name]=$v
     }

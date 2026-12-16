@@ -1,23 +1,62 @@
-import { assert, Fault, type Obj, type Target } from "./core.ts";
+import {
+  assert,
+  Fault,
+  int,
+  type Obj,
+  type Target,
+  type Session,
+} from "./core.ts";
 import type { Tree } from "./tree.ts";
 import type { Entry, SnapshotCache } from "./snapshot-cache.ts";
+import { coverage } from "./tree-coverage.ts";
 
-export type ProbeMode = "auto" | "manual" | "skip" | "info";
+export type ProbeConfig = {
+  probeMode: "off" | "sync" | "async";
+  probeWaitMs: number;
+  probeTimeoutMs: number;
+  firstProbeTimeoutMs: number;
+  asyncProbeTimeoutMs: number;
+};
+export type ProbeMode = "auto" | "manual" | "skip" | "info" | "sync" | "async";
+
 export function probeMode(q: Obj): ProbeMode {
   const binding = q.action === "acquire" || q.action === "target";
-  for (const k of ["noProbe", "forceProbe", "probeTree"]) {
-    if (q[k] === undefined) continue;
+  assert(q.probeTree === undefined, "BAD_PROBE");
+  if (q.noProbe !== undefined)
+    assert(binding && typeof q.noProbe === "boolean", "BAD_PROBE");
+  if (q.forceProbe !== undefined)
     assert(
-      typeof q[k] === "boolean" &&
-        (k === "probeTree"
-          ? q.action === "info"
-          : binding || (q.action === "info" && k === "forceProbe")),
+      (binding || q.action === "info") && typeof q.forceProbe === "boolean",
       "BAD_PROBE",
     );
+  if (q.probeMode !== undefined)
+    assert(
+      binding &&
+        ["off", "async", "sync"].includes(String(q.probeMode)) &&
+        typeof q.probeMode === "string",
+      "BAD_PROBE",
+    );
+  assert(
+    !(q.noProbe && q.forceProbe) &&
+      !(q.probeMode !== undefined && (q.noProbe || q.forceProbe)),
+    "PROBE_CONFLICT",
+  );
+  if (q.probeTimeoutMs !== undefined) {
+    assert(
+      (binding || (q.action === "info" && q.forceProbe)) &&
+        !q.noProbe &&
+        q.probeMode !== "off",
+      "BAD_PROBE",
+    );
+    int(q.probeTimeoutMs, 100, 60000);
   }
-  const force = q.forceProbe === true || q.probeTree === true;
-  assert(!(force && q.noProbe), "PROBE_CONFLICT");
-  if (force && q.action === "acquire")
+  if (
+    q.action === "acquire" &&
+    (q.forceProbe ||
+      q.probeMode === "sync" ||
+      q.probeMode === "async" ||
+      q.probeTimeoutMs !== undefined)
+  )
     assert(
       q.target !== undefined ||
         q.pid !== undefined ||
@@ -25,68 +64,108 @@ export function probeMode(q: Obj): ProbeMode {
         q.windowId !== undefined,
       "PROBE_TARGET_REQUIRED",
     );
-  return force
-    ? "manual"
-    : q.noProbe
-      ? "skip"
-      : q.action === "info"
-        ? "info"
-        : "auto";
+  if (q.forceProbe) return "manual";
+  if (q.noProbe || q.probeMode === "off") return "skip";
+  if (q.probeMode === "sync" || q.probeMode === "async") return q.probeMode;
+  return q.action === "info" ? "info" : "auto";
 }
-type Summary = { status: string; nodeCount?: number; elapsedMs?: number };
-type Source = "probe" | "snapshot" | "cache" | "backend" | "skipped" | "shared";
-type Report = Summary & {
-  source: Source;
-  cached: boolean;
-  backendSupported: boolean | null;
-  invalidatedActionableSnapshots: number;
+export type ReadStats = {
+  firstGetTree: boolean;
+  timeoutMs: number;
+  rpcMs?: number;
+  parseMs?: number;
 };
-export type ProbeGuard = (read: () => Promise<Report>) => Promise<Report>;
+type Summary = {
+  status: string;
+  coverage: string;
+  elapsedMs?: number;
+  timing?: ReadStats;
+} & Partial<Omit<ReturnType<typeof coverage>, "coverage" | "status">>;
+type Source = "probe" | "snapshot" | "cache" | "backend" | "skipped" | "shared";
+type Job = {
+  started: number;
+  done: Promise<Summary>;
+  stale: boolean;
+  timing: ReadStats;
+};
+type Decision =
+  | { value: Summary; source: Source }
+  | { job: Job; source: "probe" | "shared"; revoked: number };
+export type ProbeGuard = (start: () => Promise<Decision>) => Promise<Decision>;
 const windowKey = (t: Target) => JSON.stringify([t.id, t.epoch, t.pid]);
-function outcome(e: unknown): Summary {
-  const code = e instanceof Fault ? e.code : "";
-  if (code === "UNSUPPORTED") return { status: "unsupported" };
-  if (code === "ACCESS_DENIED") return { status: "access_denied" };
-  if (code === "RPC_TIMEOUT" || code === "TIMEOUT")
-    return { status: "timeout" };
-  return { status: "unknown" };
+function unknown(status = "unknown"): Summary {
+  return { status, coverage: "unknown" };
 }
-function summary(t: Tree): Summary {
-  const nodeCount = t.nodes.length;
-  const useful = t.nodes.some(
-    (n) =>
-      n.value ||
-      n.actions.length ||
-      (n.name && !/^(window|pane|group|custom|title_?bar)$/i.test(n.role)),
-  );
-  return {
-    nodeCount,
-    status: !nodeCount ? "empty" : useful ? "available" : "limited",
-  };
+function outcome(e: unknown) {
+  const code = e instanceof Fault ? e.code : "";
+  if (code === "UNSUPPORTED") return unknown("unsupported");
+  if (code === "ACCESS_DENIED") return unknown("access_denied");
+  if (code === "RPC_TIMEOUT" || code === "TIMEOUT") return unknown("timeout");
+  return unknown();
+}
+async function bounded<T>(promise: Promise<T>, until: number) {
+  const left = until - Date.now();
+  if (left <= 0) return;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), left);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-// Share only capability summaries. Neither waiting nor copying a summary extends a tree lease.
+// Each Manager owns one TC backend. Only a real read consumes the first-call budget.
 export class ProbeManager {
   backendSupported?: boolean;
   private results = new Map<string, { value: Summary; until: number }>();
-  private byApp = new Map<string, Promise<Summary>>();
-  private byWindow = new Map<string, Promise<Summary>>();
+  private jobs = new Map<string, Job>();
+  private first = true;
+  private cfg: ProbeConfig;
   private cache: SnapshotCache;
-  private cfg: { probeOnAcquire: boolean; probeTimeoutMs: number };
-  private read: (t: Target, end: number) => Promise<Tree>;
+  private read: (t: Target, timing: ReadStats) => Promise<Tree>;
+  private rpcLimit: number;
   constructor(
-    config: ProbeManager["cfg"],
+    config: ProbeConfig,
     cache: SnapshotCache,
     read: ProbeManager["read"],
+    rpcLimit = 8000,
   ) {
     this.cfg = config;
     this.cache = cache;
     this.read = read;
+    this.rpcLimit = rpcLimit;
   }
-  sweep() {
+  sweep(live?: Map<string, Session>) {
     const now = Date.now();
-    for (const [k, v] of this.results)
-      if (v.until <= now) this.results.delete(k);
+    for (const [key, v] of this.results)
+      if (v.until <= now) this.results.delete(key);
+    if (!live || !this.jobs.size) return;
+    const active = new Set<string>();
+    for (const s of live.values())
+      if (s.target) active.add(windowKey(s.target));
+    for (const [key, job] of this.jobs) if (!active.has(key)) job.stale = true;
+  }
+  forget(t: Target) {
+    const key = windowKey(t);
+    this.results.delete(key);
+    const job = this.jobs.get(key);
+    if (job) job.stale = true;
+  }
+  observe(windows: Target[]) {
+    if (!this.results.size && !this.jobs.size) return;
+    const seen = new Set(windows.map(windowKey));
+    for (const key of this.results.keys())
+      if (!seen.has(key)) this.results.delete(key);
+    for (const [key, job] of this.jobs) if (!seen.has(key)) job.stale = true;
+  }
+  close() {
+    this.results.clear();
+    this.jobs.clear();
   }
   private note(key: string, value: Summary) {
     const stable =
@@ -95,111 +174,176 @@ export class ProbeManager {
       value,
       until: stable ? Infinity : Date.now() + 30000,
     });
-    return value;
   }
-  private track(
-    map: Map<string, Promise<Summary>>,
-    key: string,
-    job: Promise<Summary>,
-  ) {
-    map.set(key, job);
-    void job.then(() => {
-      if (map.get(key) === job) map.delete(key);
-    });
-  }
-  // Publish the outcome of a formal capture only after geometry and cache admission succeed.
-  async capture(t: Target, key: string, run: () => Promise<Entry>) {
-    const started = Date.now();
-    const job = run();
-    const report = job.then(
-      (e) =>
-        this.note(key, { ...summary(e.tree), elapsedMs: Date.now() - started }),
-      outcome,
-    );
-    this.track(this.byWindow, windowKey(t), report);
-    return job;
-  }
-  private result(value: Summary, source: Source, invalidated = 0): Report {
-    return {
-      ...value,
-      source,
-      cached: ["cache", "snapshot", "shared", "backend"].includes(source),
-      backendSupported: this.backendSupported ?? null,
-      invalidatedActionableSnapshots: invalidated,
-    };
-  }
-  private reuse(t: Target, key: string) {
-    const hit = this.results.get(key);
-    if (hit && hit.until > Date.now()) return this.result(hit.value, "cache");
+  private reuse(t: Target, key: string): Decision | undefined {
     const tree = this.cache.probeTree(t);
-    if (tree) return this.result(this.note(key, summary(tree)), "snapshot");
+    const hit = this.results.get(key);
+    if (tree)
+      return {
+        value: {
+          ...coverage(tree),
+          timing: hit?.value.timing,
+          elapsedMs: hit?.value.elapsedMs,
+        },
+        source: "snapshot",
+      };
+    if (hit && hit.until > Date.now())
+      return { value: hit.value, source: "cache" };
   }
-  private async join(pending: Promise<Summary>, end: number) {
-    let timer: NodeJS.Timeout | undefined;
+  private begin<T extends { tree: Tree }>(
+    key: string,
+    timeoutMs: number,
+    run: (timing: ReadStats) => Promise<T>,
+  ) {
+    const timing = {
+      firstGetTree: this.first,
+      timeoutMs: Math.min(timeoutMs, this.rpcLimit),
+    };
+    this.first = false;
+    const started = Date.now();
+    const read = run(timing);
+    const done: Promise<Summary> = read
+      .then((data) => coverage(data.tree))
+      .catch(outcome)
+      .then((result) => {
+        if (this.jobs.get(key) !== job) return unknown();
+        this.jobs.delete(key);
+        if (job.stale) return unknown();
+        const value = { ...result, timing, elapsedMs: Date.now() - started };
+        this.note(key, value);
+        return value;
+      });
+    const job: Job = { started, timing, stale: false, done };
+    this.jobs.set(key, job);
+    return { job, read };
+  }
+
+  // A formal read needs a full tree and a new session-scoped snapshot. Drain
+  // the lightweight RPC first, so its result cannot revoke a newer tree.
+  async capture(
+    t: Target,
+    end: number,
+    run: (timing: ReadStats) => Promise<Entry>,
+  ) {
+    const key = windowKey(t);
+    const pending = this.jobs.get(key);
+    if (pending) assert(await bounded(pending.done, end), "TIMEOUT");
+    const ms = end - Date.now();
+    assert(ms > 0, "TIMEOUT");
+    this.results.delete(key);
+    const { job, read } = this.begin(key, ms, run);
     try {
-      const value = await Promise.race([
-        pending,
-        new Promise<Summary>((resolve) => {
-          timer = setTimeout(
-            () => resolve({ status: "timeout" }),
-            Math.max(0, end - Date.now()),
-          );
-        }),
-      ]);
-      return this.result(value, "shared");
+      return await read;
     } finally {
-      clearTimeout(timer);
+      await job.done;
     }
   }
+
   async probe(
     t: Target,
-    key: string,
     end: number,
     mode: ProbeMode,
-    guard: ProbeGuard = (read) => read(),
-  ): Promise<Report> {
+    guard: ProbeGuard = (start) => start(),
+    options: Obj = {},
+  ) {
+    const start = Date.now(),
+      key = windowKey(t);
+    const selected = mode === "auto" ? this.cfg.probeMode : mode;
+    const force = selected === "manual",
+      background = selected === "async";
+    const budget = () =>
+      Math.min(
+        this.rpcLimit,
+        Number(
+          options.probeTimeoutMs ??
+            (background
+              ? this.cfg.asyncProbeTimeoutMs
+              : this.first
+                ? this.cfg.firstProbeTimeoutMs
+                : this.cfg.probeTimeoutMs),
+        ),
+      );
+    const report = (value: Summary, source: Source, revoked = 0) => {
+      const { timing, ...summary } = value;
+      return {
+        ...summary,
+        source,
+        cached:
+          value.status !== "pending" &&
+          ["cache", "snapshot", "shared", "backend"].includes(source),
+        backendSupported: this.backendSupported ?? null,
+        invalidatedActionableSnapshots: revoked,
+        waitedMs: Date.now() - start,
+        ...(options.diagnostic ? timing : {}),
+      };
+    };
     if (this.backendSupported === false)
-      return this.result({ status: "unsupported" }, "backend");
-    const force = mode === "manual",
-      started = Date.now(),
-      until = Math.min(end, started + this.cfg.probeTimeoutMs);
-    const wk = windowKey(t);
-    if (!force) {
-      const existing = this.reuse(t, key);
-      if (existing) return existing;
-      if (mode !== "auto" || !this.cfg.probeOnAcquire)
-        return this.result({ status: "unknown" }, "skipped");
-      const pending = this.byWindow.get(wk) ?? this.byApp.get(key);
-      if (pending) return this.join(pending, until);
-    }
-    const job = guard(async () => {
-      if (!force) {
-        const existing = this.reuse(t, key);
-        if (existing) return existing;
-      }
-      if (Date.now() >= until)
-        return this.result({ status: "timeout" }, "skipped");
-      // A real GetTree supersedes TC references, even when the reply is lost.
-      const revoked = force ? this.cache.invalidate(t, false) : 0;
-      let value: Summary;
-      try {
-        value = summary(await this.read(t, until));
-      } catch (e) {
-        value = outcome(e);
-      }
-      return this.result(
-        this.note(key, { ...value, elapsedMs: Date.now() - started }),
-        "probe",
+      return report(unknown("unsupported"), "backend");
+    const until = Math.min(
+      end,
+      start + (background ? this.cfg.probeWaitMs : budget()),
+    );
+    const finish = async (d: Decision) => {
+      if ("value" in d) return report(d.value, d.source);
+      const { job, source, revoked } = d;
+      const value = await bounded(job.done, until);
+      if (value) return report(value, source, revoked);
+      return report(
+        {
+          ...unknown(background ? "pending" : "timeout"),
+          elapsedMs: Date.now() - job.started,
+          timing: job.timing,
+        },
+        source,
         revoked,
       );
-    }).catch((e) => this.result(outcome(e), "skipped"));
-    const shared = job.then(({ status, nodeCount, elapsedMs }) => ({
-      status,
-      nodeCount,
-      elapsedMs,
-    }));
-    if (!this.byWindow.has(wk)) this.track(this.byWindow, wk, shared);
-    if (!force) this.track(this.byApp, key, shared);
-    return job;
+    };
+    const existing = (): Decision | undefined => {
+      const active = this.jobs.get(key);
+      if (active) return { job: active, source: "shared", revoked: 0 };
+      return this.reuse(t, key);
+    };
+    if (!force) {
+      const d = existing();
+      if (selected === "skip" || selected === "off" || selected === "info") {
+        if (d && "job" in d)
+          return report(
+            {
+              ...unknown("pending"),
+              elapsedMs: Date.now() - d.job.started,
+              timing: d.job.timing,
+            },
+            "shared",
+          );
+        return d ? finish(d) : report(unknown(), "skipped");
+      }
+      if (d) return finish(d);
+    } else {
+      const pending = this.jobs.get(key);
+      if (pending && !(await bounded(pending.done, until)))
+        return report(unknown("timeout"), "skipped");
+    }
+    // Only the admission check and launch require the window lock.
+    try {
+      const decision = await guard(async () => {
+        if (!force) {
+          const d = existing();
+          if (d) return d;
+        }
+        if (this.jobs.has(key)) return { value: unknown(), source: "skipped" };
+        const ms = background ? budget() : until - Date.now();
+        if (ms <= 0 || Date.now() >= end)
+          return { value: unknown("timeout"), source: "skipped" };
+        const revoked = force ? this.cache.invalidate(t, false) : 0;
+        this.results.delete(key);
+        const { job } = this.begin(key, ms, async (timing) => ({
+          tree: await this.read(t, timing),
+        }));
+        return { job, revoked, source: "probe" };
+      });
+      return finish(decision);
+    } catch (e) {
+      return report(outcome(e), "skipped");
+    }
   }
 }

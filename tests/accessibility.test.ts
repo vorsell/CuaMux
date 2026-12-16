@@ -14,16 +14,16 @@ const data = (args: Obj, id = "1") => ({
   snapshotId: id,
   nodes: [{ elementId: "0", role: "button", name: "Private" }],
 });
-test("probe after binding only, shared by application and class, no raw content", async () => {
+test("probe after binding only, shared only by window identity, no raw content", async () => {
   const { win } = setup();
   let count = 0;
   const d = new Desktop(
     async (method, args, ms) => {
       if (method.endsWith("ListWindows")) return { windows: [win] };
       a.equal(method, "AccessibilityService/GetTree");
-      a.deepEqual(args.window, win.ref);
+      a.ok(args.window);
       a.equal(args.maxNodes, c.probeMaxNodes);
-      a.ok(ms <= c.probeTimeoutMs);
+      a.ok(ms <= c.asyncProbeTimeoutMs);
       count++;
       return data(args);
     },
@@ -35,7 +35,7 @@ test("probe after binding only, shared by application and class, no raw content"
   a.equal(count, 0);
   const [one, two] = await Promise.all([
     d.probeBound(t, end()),
-    d.probeBound({ ...t, pid: 15, id: "other" }, end()),
+    d.probeBound({ ...t }, end()),
   ]);
   a.equal(count, 1);
   a.equal(one?.status, "available");
@@ -45,8 +45,9 @@ test("probe after binding only, shared by application and class, no raw content"
   a.ok(!JSON.stringify(one).includes("Private"));
   a.equal((await d.probeBound(t, end()))?.cached, true);
   a.equal(count, 1);
-  await d.probeBound({ ...t, app: "another.exe" }, end());
-  a.equal(count, 2);
+  for (const change of [{ pid: 15 }, { id: "other" }, { epoch: "3" }])
+    await d.probeBound({ ...t, ...change }, end());
+  a.equal(count, 4);
 });
 test("busy, timeout, access denied, empty and unsupported probes are nonfatal", async (ctx) => {
   const { s } = setup(),
@@ -63,20 +64,19 @@ test("busy, timeout, access denied, empty and unsupported probes are nonfatal", 
       if (code === "empty") return { window: args.window, snapshotId: "s" };
       throw new Fault(code);
     });
-    a.equal((await ax.probe(t, "app", end(), "auto")).status, status);
-    a.equal((await ax.probe(t, "app", end(), "info")).cached, true);
+    a.equal((await ax.probe(t, end(), "auto")).status, status);
+    a.equal((await ax.probe(t, end(), "info")).cached, true);
     ctx.mock.timers.tick(31000);
     a.equal(
-      (await ax.probe(t, "app", end(), "info")).cached,
+      (await ax.probe(t, end(), "info")).cached,
       status === "unsupported",
     );
   }
-  const ax = new Accessibility(
-    { ...c, probeOnAcquire: false },
-    async (_m, args) => data(args),
+  const ax = new Accessibility({ ...c, probeMode: "off" }, async (_m, args) =>
+    data(args),
   );
-  a.equal((await ax.probe(t, "app", end(), "auto")).status, "unknown");
-  a.equal((await ax.probe(t, "app", end(), "manual")).status, "available");
+  a.equal((await ax.probe(t, end(), "auto")).status, "unknown");
+  a.equal((await ax.probe(t, end(), "manual")).status, "available");
   a.throws(
     () => validateAccessibility({ ...c, probeMaxDepth: 100 }),
     /BAD_NUMBER/,
@@ -90,13 +90,13 @@ test("snapshots are lease-local, refresh changes identity, expiry cannot fetch a
   const ax = new Accessibility(c, async (_m, args) =>
     data(args, String(++calls)),
   );
-  const read = (q: Obj) => ax.read(s, t, "app", q, end(), view);
+  const read = (q: Obj) => ax.read(s, t, q, end(), view);
   const first = await read({ action: "tree" });
   const q = { action: "element", snapshotId: first.snapshotId, id: 0 };
   await read(q);
   a.equal(calls, 1);
   await a.rejects(
-    ax.read({ ...s, owner: "other" }, t, "app", q, end(), view),
+    ax.read({ ...s, owner: "other" }, t, q, end(), view),
     /STALE_SNAPSHOT/,
   );
   await read({ action: "find", refresh: true });
@@ -121,18 +121,18 @@ test("cache budgets protect current snapshots and reject mismatched windows", as
       nodes: [{ elementId: "1", name: "x".repeat(300000) }],
     }),
   );
-  await ax.read(s, t, "app", { action: "tree" }, end(), view);
+  await ax.read(s, t, { action: "tree" }, end(), view);
   await a.rejects(
-    ax.read({ ...s }, t, "app", { action: "tree" }, end(), view),
+    ax.read({ ...s }, t, { action: "tree" }, end(), view),
     /SNAPSHOT_CACHE_FULL/,
   );
-  await ax.read(s, t, "app", { action: "element", id: 1 }, end(), view);
-  await ax.read(s, t, "app", { action: "tree", refresh: true }, end(), view);
+  await ax.read(s, t, { action: "element", id: 1 }, end(), view);
+  await ax.read(s, t, { action: "tree", refresh: true }, end(), view);
   const wrong = new Accessibility(c, async () =>
     data({ window: { id: "foreground", epoch: t.epoch } }),
   );
   await a.rejects(
-    wrong.read(s, t, "app", { action: "tree" }, end(), view),
+    wrong.read(s, t, { action: "tree" }, end(), view),
     /TARGET_GONE/,
   );
   const large = new Accessibility(
@@ -143,7 +143,7 @@ test("cache budgets protect current snapshots and reject mismatched windows", as
     }),
   );
   await a.rejects(
-    large.read(s, t, "app", { action: "tree" }, end(), view),
+    large.read(s, t, { action: "tree" }, end(), view),
     /TREE_TOO_LARGE/,
   );
 });

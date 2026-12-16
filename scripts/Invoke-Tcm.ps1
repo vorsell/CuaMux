@@ -7,8 +7,9 @@ param(
     [int]$Page,[string]$Search,[int]$Skip,[switch]$Paged,[switch]$Full,
     [string]$Owner,[string]$Context=$env:TCM_CONTEXT,[string]$Session,[switch]$All,
     [string]$Target,[Alias("Pid")][int]$ProcessId,[string]$WindowId,[string]$Title,
-    [string]$Space,[string]$Frame,[int[]]$Region,[string]$Format,[int]$Quality,[Alias("Width")][int]$MaxDimension,
-    [switch]$Diagnostic,[switch]$Live,[switch]$Bounds,[Alias('ProbeTree')][switch]$ForceProbe,[switch]$NoProbe,[string]$Snapshot,[switch]$Refresh,[string]$Node,[int]$Depth,[int]$MaxChildren,[int]$MaxNodes,
+    [string]$Space,[string]$Frame,[int[]]$Region,[string]$Format,[int]$Quality,[int]$MaxDimension,
+    [switch]$Diagnostic,[switch]$Live,[switch]$Bounds,[ValidateSet('off','async','sync')][string]$ProbeMode,[ValidateRange(100,60000)][int]$ProbeTimeoutMs,
+    [switch]$ForceProbe,[switch]$NoProbe,[string]$Snapshot,[switch]$Refresh,[string]$Node,[int]$Depth,[int]$MaxChildren,[int]$MaxNodes,
     [int]$Offset,[switch]$Raw,[string]$Id,[string]$Name,[string]$Value,[string]$Role,[string[]]$State,
     [switch]$Regex,[switch]$CaseSensitive,[string]$From,[switch]$Summary,[string]$Drop,[switch]$Clear,
     [switch]$Exact,[switch]$Interactive,[switch]$Path,[string]$Field,
@@ -31,14 +32,26 @@ if($Paged -and (!$canPage -or $Full -or $saveRequested -or $Base64 -or $Shot -or
 if($Summary -and $Action -notin 'run','diff'){throw 'BAD_TREE_ACTION'}
 if($Action -eq 'run' -and $Summary -and ($saveRequested -or $Base64 -or $Shot)){throw 'SUMMARY_CONFLICT'}
 $outputMode=if($Paged){'paged'}elseif($canPage -and !$Full -and !$Json -and !$Summary -and !$saveRequested -and !$Base64 -and !$Shot){'auto'}
+$hasProbeTimeout=$PSBoundParameters.ContainsKey('ProbeTimeoutMs')
+if($ProbeMode -and ($NoProbe -or $ForceProbe)){throw 'PROBE_CONFLICT'}
+if($ProbeMode -and $Action -notin 'acquire','target'){throw 'BAD_PROBE'}
+if($hasProbeTimeout -and ($NoProbe -or $ProbeMode -eq 'off' -or ($Action -notin 'acquire','target' -and !($Action -eq 'info' -and $ForceProbe)))){throw 'BAD_PROBE'}
 if($ForceProbe -and $NoProbe){throw 'PROBE_CONFLICT'}
 if(($ForceProbe -and $Action -notin 'acquire','target','info') -or ($NoProbe -and $Action -notin 'acquire','target')){throw 'BAD_PROBE'}
-if($Action -eq 'acquire' -and $ForceProbe -and !($A -or $Target -or $WindowId -or $Title -or $ProcessId)){throw 'PROBE_TARGET_REQUIRED'}
+if($Action -eq 'acquire' -and ($ForceProbe -or $hasProbeTimeout -or $ProbeMode -in 'async','sync') -and !($A -or $Target -or $WindowId -or $Title -or $ProcessId)){throw 'PROBE_TARGET_REQUIRED'}
 if($Diagnostic -and $Action -ne 'info'){throw 'BAD_DIAGNOSTIC_ACTION'}
 if($Live -and $Action -ne 'doctor'){throw 'LIVE_REQUIRES_DOCTOR'}
 $guarded=$WaitForFocus -or $WaitForPointerInside -or $PSBoundParameters.ContainsKey('WaitTimeout')
 if($guarded -and $Action -notin 'wait-window','wait-focus','wait-pointer-inside','click','set','double','right','middle','move','scroll','drag','down','up','type','hotkey','key','hold','keydown','keyup'){throw 'BAD_WAIT_ACTION'}
+function Show-TcmProbeStatus($value){
+    if($Json -or $Paged -or $Full -or $value -isnot [System.Collections.IDictionary]){return}
+    $probe=$value['accessibility']
+    if($probe -is [System.Collections.IDictionary] -and $probe['status'] -eq 'pending'){
+        Write-Information "AXTree: Probing... ($($probe['elapsedMs']) ms, check with cu info in the same context)" -InformationAction Continue
+    }
+}
 function Result($value){
+    if($Action -eq 'acquire'){Show-TcmProbeStatus $value}
     if($Json){ConvertTo-Json -InputObject $value -Depth 25 -Compress}
     else { $value }
 }
@@ -49,11 +62,12 @@ cu result [-Id id [-Page n] [-Offset chars] [-Count chars] [-Search term [-Regex
 cu result [-Drop id | -Clear]
 Page starts at 1. Offset is zero-based within that page. Search without -Page covers all pages.
 -Paged caches the result and returns only page one. -Full or -Json preserves the entire result.
-cu acquire [-Target app] [-Pid n] [-Title exact] [-WindowId id] [-Context name] [-Wait] [-NoProbe | -ForceProbe]
-cu target app [-NoProbe | -ForceProbe]
+cu acquire [-Target app] [-Pid n] [-Title exact] [-WindowId id] [-Context name] [-Wait] [-NoProbe | -ForceProbe | -ProbeMode off|async|sync] [-ProbeTimeoutMs n]
+cu target app [-NoProbe | -ForceProbe | -ProbeMode off|async|sync] [-ProbeTimeoutMs n]
 cu owner | sessions [-All] | history [-All] | heartbeat | release [-All] | windows | info
-cu info [-Diagnostic] [-ForceProbe]  (-ProbeTree is an alias)
-Automatic probing reuses summaries. -NoProbe prevents a new probe.
+cu info [-Diagnostic] [-ForceProbe] [-ProbeTimeoutMs n]
+Automatic probes are shared per window. Default: async. Check pending via cu info.
+-ProbeTimeoutMs overrides the probe deadline, not the async return delay.
 -ForceProbe reads a fresh tree and can invalidate existing control actions.
 cu tree [-Node id] [-Depth n] [-MaxNodes n] [-MaxChildren n] [-Raw]
 cu snapshot [-Drop snapshotId | -Clear]
@@ -283,6 +297,7 @@ try{
         throw
     }
     if(!$Json -and $Action -in 'tree','find','element','snapshot','diff'){Format-TreeResult $r.data;return}
+    if($Action -in 'info','target'){Show-TcmProbeStatus $r.data}
     Write-TcmOutput $r $Paged.IsPresent $Json.IsPresent
 }finally{
     $runtime.Mutex.Dispose()

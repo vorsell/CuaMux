@@ -36,9 +36,17 @@ SDK 查找顺序为项目依赖、`tools/sdk`、Node.js 所在目录、用户 np
   "spacesd": "./tools/cua-spacesd.exe",
   "screenshotDir": "./screenshots",
   "results": { "pageChars": 4000 },
-  "accessibility": { "probeOnAcquire": true }
+  "accessibility": {
+    "probeMode": "async",
+    "probeWaitMs": 200,
+    "probeTimeoutMs": 1500,
+    "firstProbeTimeoutMs": 3000,
+    "asyncProbeTimeoutMs": 8000
+  }
 }
 ```
+
+从 0.2 升级时，请删除本机配置中的 `probeOnAcquire`。如需保留同步行为，设置 `probeMode` 为 `sync`，关闭自动探测则设为 `off`。配置不会自动改写。详见[能力探测](accessibility.md#能力探测)。
 
 | 配置项 | 环境变量 |
 |---|---|

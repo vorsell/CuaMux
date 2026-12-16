@@ -12,7 +12,7 @@ function fixture(enabled = true) {
     t = s.target!;
   const stats = { calls: 0, fail: false, empty: false };
   const ax = new Accessibility(
-    { ...cfg.accessibility, probeOnAcquire: enabled },
+    { ...cfg.accessibility, probeMode: enabled ? "async" : "off" },
     async (_method, args) => {
       stats.calls++;
       if (stats.fail) throw new Fault("RPC_TIMEOUT");
@@ -27,13 +27,13 @@ function fixture(enabled = true) {
   );
   const view = { win: describe(win), current: async () => describe(win) };
   const capture = () =>
-    ax.read(s, t, "app", { action: "tree", refresh: true }, end(), view);
+    ax.read(s, t, { action: "tree", refresh: true }, end(), view);
   const current = () =>
     ax.local(s, { action: "snapshot" }) as { snapshots: Obj[] };
   return { ax, s, t, stats, capture, current };
 }
-test("explicit switches and legacy info work, misuse fails before dispatch", async () => {
-  a.equal(probeMode({ action: "info", probeTree: true }), "manual");
+test("validate explicit switches, misuse fails before dispatch", async () => {
+  a.throws(() => probeMode({ action: "info", probeTree: true }), /BAD_PROBE/);
   a.equal(probeMode({ action: "info", forceProbe: true }), "manual");
   a.equal(probeMode({ action: "target", noProbe: true }), "skip");
   a.throws(
@@ -66,15 +66,15 @@ test("explicit switches and legacy info work, misuse fails before dispatch", asy
 test("noProbe returns existing summaries, force overrides disabled default and backend remains authoritative", async () => {
   const { ax, t, stats, current } = fixture(false);
   for (const mode of ["auto", "skip", "info"] as const)
-    a.equal((await ax.probe(t, "app", end(), mode)).source, "skipped");
+    a.equal((await ax.probe(t, end(), mode)).source, "skipped");
   a.equal(stats.calls, 0);
-  const forced = await ax.probe(t, "app", end(), "manual");
+  const forced = await ax.probe(t, end(), "manual");
   a.equal(forced.source, "probe");
   a.equal(forced.cached, false);
-  a.equal((await ax.probe(t, "app", end(), "skip")).source, "cache");
+  a.equal((await ax.probe(t, end(), "skip")).source, "cache");
   a.equal(current().snapshots.length, 0);
   ax.backendSupported = false;
-  a.equal((await ax.probe(t, "app", end(), "manual")).source, "backend");
+  a.equal((await ax.probe(t, end(), "manual")).source, "backend");
   a.equal(stats.calls, 1);
 });
 test("same-window snapshot fills a missing summary without touching LRU, exposing data or revoking control", async (ctx) => {
@@ -84,19 +84,19 @@ test("same-window snapshot fills a missing summary without touching LRU, exposin
   await capture();
   const before = current().snapshots[0].lastUsed;
   ctx.mock.timers.tick(31000);
-  const hit = await ax.probe({ ...t }, "app", end(), "auto");
+  const hit = await ax.probe({ ...t }, end(), "auto");
   a.equal(hit.source, "snapshot");
   a.equal(hit.status, "empty");
   a.equal(hit.cached, true);
   a.equal(current().snapshots[0].lastUsed, before);
   a.equal(current().snapshots[0].actionable, true);
   a.equal(stats.calls, 1);
-  const miss = await ax.probe({ ...t, epoch: "new" }, "other", end(), "skip");
+  const miss = await ax.probe({ ...t, epoch: "new" }, end(), "skip");
   a.equal(miss.source, "skipped");
 });
 test("auto checks again under the lock, manual failures report actual invalidations", async () => {
   const { ax, t, stats, capture, s, current } = fixture();
-  const hit = await ax.probe(t, "class2", end(), "auto", async (read) => {
+  const hit = await ax.probe(t, end(), "auto", async (read) => {
     await capture();
     return read();
   });
@@ -108,25 +108,22 @@ test("auto checks again under the lock, manual failures report actual invalidati
   const q = { action: "click", snapshotId: e.snapshotId, id: "0" };
   a.ok(ax.actionRequest(s, t, q));
   stats.fail = true;
-  const force = await ax.probe(t, "app", end(), "manual");
+  const force = await ax.probe(t, end(), "manual");
   a.equal(force.status, "timeout");
   a.equal(force.source, "probe");
   a.equal(force.invalidatedActionableSnapshots, 1);
   a.equal(current().snapshots.length, 1);
   a.throws(() => ax.actionRequest(s, t, q), /STALE_SNAPSHOT/);
+  a.equal((await ax.probe(t, end(), "info")).invalidatedActionableSnapshots, 0);
   a.equal(
-    (await ax.probe(t, "app", end(), "info")).invalidatedActionableSnapshots,
-    0,
-  );
-  a.equal(
-    (await ax.probe(t, "app", end(), "manual")).invalidatedActionableSnapshots,
+    (await ax.probe(t, end(), "manual")).invalidatedActionableSnapshots,
     0,
   );
 });
-test("concurrent automatic binding joins a formal capture even when application keys differ", async () => {
+test("concurrent automatic binding joins a formal capture for the same window", async () => {
   const { ax, t, capture, stats, current } = fixture();
   const pending = capture();
-  const joined = ax.probe({ ...t }, "another-key", end(), "auto");
+  const joined = ax.probe({ ...t }, end(), "auto");
   await pending;
   const report = await joined;
   a.equal(report.source, "shared");

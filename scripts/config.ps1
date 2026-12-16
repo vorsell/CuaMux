@@ -22,6 +22,12 @@ function Get-TcmConfig([string]$root){
     }
     if($env:TCM_PAGE_CHARS){$cfg.results.pageChars=[int]$env:TCM_PAGE_CHARS}
     if($cfg.results.pageChars -lt 256 -or $cfg.results.pageChars -gt 100000){throw 'BAD_PAGE_CHARS'}
+    $ax=$cfg.accessibility
+    if($ax.probeMode -cnotin 'off','async','sync'){throw 'BAD_PROBE_MODE'}
+    if($ax.probeWaitMs -lt 0 -or $ax.probeWaitMs -gt 60000){throw 'BAD_PROBE_WAIT'}
+    foreach($field in 'probeTimeoutMs','firstProbeTimeoutMs','asyncProbeTimeoutMs'){
+        if($ax.$field -lt 100 -or $ax.$field -gt 60000){throw "BAD_PROBE_TIMEOUT $field"}
+    }
     if(!$cfg.node){
         $cmd=Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if($cmd){$cfg.node=$cmd.Source}

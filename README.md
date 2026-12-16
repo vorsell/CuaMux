@@ -19,6 +19,8 @@ TryCuaManager（TCM）让 PowerShell 脚本和 AI 助手通过一个本机 [TryC
 cu doctor
 ```
 
+0.3.0 默认异步探测控件。遇到 `pending` 时，用同一上下文的 `cu info` 查看[探测结果](docs/cn/accessibility.md#能力探测)。
+
 新开终端时执行 `Import-Module ./scripts/cu.psm1`。只运行一条命令也可以用 `./cu.ps1 help`。
 
 本机 Codex 实测需要能运行 PowerShell 并访问 Manager 的命名管道，沙箱拦截时需授权相关命令在沙箱外运行。
@@ -79,6 +81,8 @@ Tested with the `@trycua/cua` SDK **0.31.22** and the `cua-spacesd` backend **0.
 ./scripts/setup.ps1
 cu doctor
 ```
+
+0.3.0 probes accessibility asynchronously by default. For `pending`, check the [probe result](docs/en/accessibility.md#capability-probes) with `cu info` in the same context.
 
 In a new shell, run `Import-Module ./scripts/cu.psm1`. For a single command, try `./cu.ps1 help`.
 

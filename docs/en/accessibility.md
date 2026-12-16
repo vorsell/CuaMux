@@ -28,13 +28,34 @@ For the independent sections below, bind with `$s = cu acquire -Title '计算器
 
 ## Capability probes
 
-Binding with `cu acquire` or `cu target` returns an `accessibility` summary. By default TCM tries the cached app and window-class summary, a usable snapshot for the same window, or an in-progress capture before making a small read. Only the summary is shared across sessions. Window enumeration, acquisition without a target and ordinary `cu info` do not call GetTree.
+Window bindings from `cu acquire` and `cu target` include an `accessibility` summary. The default asynchronous probe waits up to 200 ms before returning. If you see `pending`, you can take a screenshot immediately. Check again with `cu info` under the same Owner and Context. This command reads the current status without triggering a new probe. The terminal does not refresh automatically.
 
-- `-NoProbe` on acquire or target prevents a new probe. Cached information may still be returned. Explicit reads still work.
-- `-ForceProbe` on acquire, target or info requests a new probe. It conflicts with `-NoProbe`. The legacy `cu info -ProbeTree` is equivalent. A busy window or an unsupported backend can prevent the read.
-- `accessibility.source` can be `probe`, `cache`, `snapshot`, `shared`, `skipped` or `backend`. An `available` result means some useful controls were accessible. Web content may still be missing. Temporary results such as `limited` or `timeout` can be checked again. A failed probe does not block binding or screenshots.
+```powershell
+$s = cu acquire -Title 'Calculator' -Context demo -ProbeMode async -ErrorAction Stop
+try {
+    $s.accessibility
+    (cu info -Context demo -Diagnostic).accessibility
+} finally {
+    cu release -Context demo -Session $s.session | Out-Null
+}
+```
 
-**A fresh GetTree request revokes earlier control actions on that window across sessions.** Check `invalidatedActionableSnapshots` even after a timeout. Old trees remain readable. Rebinding discards the calling session's own trees even with `-NoProbe`.
+| Option | Behavior |
+|---|---|
+| `-ProbeMode async` | Default. Set `probeWaitMs` to 0 for immediate return. The background budget `asyncProbeTimeoutMs` defaults to 8000 ms. |
+| `-ProbeMode sync` | Wait for the result. The default `probeTimeoutMs` is 1500 ms. If this is the first actual GetTree for the backend, `firstProbeTimeoutMs` replaces it with 3000 ms total. An asynchronous probe or full capture can also consume that first call. |
+| `-ProbeMode off` or `-NoProbe` | Skip new probes. Existing summaries, pending status and explicit tree reads remain available. |
+| `cu info -ForceProbe -ProbeTimeoutMs 5000` | Recheck synchronously, bypassing cached summaries. Also available on binding. Choose only one of `-ForceProbe`, `-NoProbe` and `-ProbeMode`. |
+
+Set the default under `accessibility.probeMode` in [local configuration](setup.md#local-configuration). Override the probe budget with `-ProbeTimeoutMs` (100–60000 ms). This leaves the asynchronous return delay unchanged. RPC calls are capped by `rpcSeconds`. Synchronous waits also respect the request deadline. A busy window or unsupported backend can prevent a new probe.
+
+Only sessions sharing a window ID, epoch and PID share summaries. Nodes and snapshot IDs stay local to each session. A current actionable snapshot takes precedence over a cached summary. Concurrent requests share a pending read. A full capture waits for the lightweight probe to finish before requesting its own snapshot. Background probes release the window lock after launch. Late summaries are discarded when no session remains on the window after release or rebinding.
+
+`source` can be `probe`, `snapshot`, `cache`, `shared`, `skipped` or `backend`. Compare the read duration `elapsedMs` with this caller’s `waitedMs`. When recorded, `cu info -Diagnostic` also returns `firstGetTree`, `timeoutMs`, `rpcMs` (SDK call and response decoding) and `parseMs` (TCM snapshot processing and indexing). The `getTree` audit event excludes control text.
+
+`coverage` describes only the captured portion. Values are `window` for the title bar and its descendants, `content` for readable content, `interactive` for likely interactive content, `none` for an empty tree and `unknown` for insufficient evidence. Check `titleBarNodes`, `contentNodes`, `interactiveContentNodes` and `sourceTruncated` before deciding on a full read. Title-bar-only results are `limited`. Custom controls there remain searchable and actionable. An `available` summary does not guarantee access to web content. Temporary results such as `limited` or `timeout` are cached for 30 seconds.
+
+**A forced probe revokes previous control actions on that window.** Check `invalidatedActionableSnapshots` even after a timeout. Old trees remain readable. Rebinding discards the calling session’s own trees even with `-NoProbe`.
 
 ## Read and continue
 
@@ -61,7 +82,7 @@ Offsets start at zero. Use the original `-Snapshot` to continue. `rawDepth` come
 - `outputTruncated` concerns display limits. `continuations` gives a parent, offset, remaining count and reason. For clipped fields such as `nameLength`, use `element -Text`.
 - `sourceTruncated` concerns capture. A null value indicates unknown coverage and `searchComplete` is false. Paging cannot recover uncaptured controls. A virtual list may expose only loaded rows.
 - When the UI changes independently, use `cu tree -Refresh` or `cu find -Refresh`. Check for private text before sharing.
-- Override `accessibility` in `config/user.local.json` and restart the idle service. Defaults are 1,500 ms, depth 5 and 30 nodes for probes, depth 20 and 2,000 nodes for full captures. Each field previews 200 characters and the compact tree JSON budget is 12,000 characters.
+- Override `accessibility` in `config/user.local.json` and restart the idle service. Defaults are depth 5 and 30 nodes for probes, depth 20 and 2,000 nodes for full captures. Each field previews 200 characters and the compact tree JSON budget is 12,000 characters.
 
 ## Regular expressions
 

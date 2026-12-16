@@ -18,7 +18,10 @@
   "maxDimension": 960,
   "screenshotDir": "./screenshots",
   "accessibility": {
-    "probeOnAcquire": true,
+    "probeMode": "async",
+    "probeWaitMs": 200,
+    "firstProbeTimeoutMs": 3000,
+    "asyncProbeTimeoutMs": 8000,
     "probeTimeoutMs": 1500,
     "probeMaxDepth": 5,
     "probeMaxNodes": 30,

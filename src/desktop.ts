@@ -85,11 +85,16 @@ export class Desktop {
   constructor(
     rpc: Rpc,
     native?: NativeWindows,
-    cfg: WaitConfig & { accessibility?: AccessibilityConfig } = defaults,
+    cfg: WaitConfig & {
+      accessibility?: AccessibilityConfig;
+      rpcSeconds?: number;
+    } = defaults,
   ) {
     if (cfg.accessibility)
-      this.ax = new Accessibility(cfg.accessibility, (...args) =>
-        this.rpc(...args),
+      this.ax = new Accessibility(
+        cfg.accessibility,
+        (...args) => this.rpc(...args),
+        (cfg.rpcSeconds ?? 8) * 1000,
       );
     this.rpc = rpc;
     this.native = native;
@@ -102,15 +107,18 @@ export class Desktop {
     if (handle) this.handles.set(t, handle);
     return t;
   }
-  private appKey(t: Target) {
-    return JSON.stringify([
-      t.app.toLowerCase() || t.id,
-      this.handles.get(t)?.className ?? "",
-    ]);
-  }
-  probeBound(t: Target, end: number, mode: ProbeMode = "auto") {
-    return this.ax?.probe(t, this.appKey(t), end, mode, (read) =>
-      this.locks.run(["window:" + t.id], read),
+  probeBound(
+    t: Target,
+    end: number,
+    mode: ProbeMode = "auto",
+    options: Obj = {},
+  ) {
+    return this.ax?.probe(
+      t,
+      end,
+      mode,
+      (start) => this.locks.run(["window:" + t.id], start),
+      options,
     );
   }
   private async poll(t: Target, end: number): Promise<WindowState> {
@@ -130,7 +138,9 @@ export class Desktop {
     return w;
   }
   async windows(end: number, q: Obj = {}) {
-    return select(await listWindows(this.rpc, remaining(end)), q);
+    const windows = await listWindows(this.rpc, remaining(end));
+    this.ax?.observe(windows);
+    return select(windows, q);
   }
   async current(t: Target, end: number, diagnostic = false) {
     const w = (await this.windows(end)).find(
@@ -211,17 +221,12 @@ export class Desktop {
     if (a === "info" && this.ax)
       return {
         ...w,
-        accessibility: await this.ax.probe(
-          t,
-          this.appKey(t),
-          end,
-          probeMode(q),
-        ),
+        accessibility: await this.ax.probe(t, end, probeMode(q), undefined, q),
       };
     if (a === "info" || standalone.includes(a)) return w;
     if (treeActions.includes(a)) {
       assert(this.ax, "UNSUPPORTED");
-      return this.ax.read(s, t, this.appKey(t), q, end, {
+      return this.ax.read(s, t, q, end, {
         win: w,
         current: () => this.current(t, end),
       });

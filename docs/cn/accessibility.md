@@ -28,20 +28,34 @@ try {
 
 ## 能力探测
 
-绑定窗口的 `cu acquire` 和 `cu target` 会随本次返回值提供 `accessibility` 摘要。直接查看 `$s.accessibility` 即可。首次自动探测优先使用相同应用名和窗口类的摘要，其次复用同窗有效快照或等待已在进行的采集。只有缺少可用结果时才轻量读取。普通 `cu info`、枚举窗口和未绑定目标的申请都不会触发 GetTree。
+绑定窗口的 `cu acquire` 和 `cu target` 返回 `accessibility` 摘要。默认异步探测，最多等 200 ms 就返回。出现 `pending` 时可以照常截图，稍后在同一 Owner 和 Context 调用 `cu info` 查看结果。终端不会持续刷新，普通查询不会发起新的探测。
+
+```powershell
+$s = cu acquire -Title '计算器' -Context demo -ProbeMode async -ErrorAction Stop
+try {
+    $s.accessibility
+    (cu info -Context demo -Diagnostic).accessibility
+} finally {
+    cu release -Context demo -Session $s.session | Out-Null
+}
+```
 
 | 用法 | 行为 |
 |---|---|
-| `cu acquire Notepad`、`cu target Notepad` | 沿用 `accessibility.probeOnAcquire`，默认开启。自动探测不会撤销同窗有效快照的操作资格。 |
-| `cu acquire Notepad -NoProbe`、`cu target Notepad -NoProbe` | 禁止本次新探测。仍返回已有摘要，无可用结果时返回 `unknown` 和 `skipped`。后续正式读取不受影响。 |
-| `cu acquire Notepad -ForceProbe`、`cu target Notepad -ForceProbe` | 忽略缓存和自动探测开关，尝试重新读取指定窗口。两种开关互斥。 |
-| `cu info -ForceProbe` | 对已绑定窗口主动复查。`-ProbeTree` 是兼容别名。 |
+| `-ProbeMode async` | 默认模式。等候时间由 `probeWaitMs` 控制，设为 0 立即返回。后台预算 `asyncProbeTimeoutMs` 默认 8000 ms。 |
+| `-ProbeMode sync` | 同步等候。普通预算 `probeTimeoutMs` 默认 1500 ms。如果本次是该 TC 实例的首次实际 GetTree，改用 `firstProbeTimeoutMs`，默认共 3000 ms。正式读取和异步探测也会消耗首次机会。 |
+| `-ProbeMode off` 或 `-NoProbe` | 不发起新探测。仍可读已有摘要或进行中的状态，也可显式读取控件。 |
+| `cu info -ForceProbe -ProbeTimeoutMs 5000` | 忽略缓存并同步复查。也可用于绑定。`-ForceProbe`、`-NoProbe`、`-ProbeMode` 三选一。 |
 
-`accessibility.source` 取值为 `probe`（发起轻量读取）、`cache`（复用摘要）、`snapshot`（从有效快照提取摘要）、`shared`（等待并发采集）、`skipped`（未发起）或 `backend`（后端明确不支持）。窗口忙时不会抢锁，后端明确不支持时即使强制也不发请求。复用只返回能力摘要，不共享节点或快照 ID。
+在 [本机配置](setup.md#本机配置) 的 `accessibility.probeMode` 设置默认模式。单次 `-ProbeTimeoutMs` 可覆盖探测预算（100–60000 ms），不改变异步返回时间。实际 RPC 受 `rpcSeconds` 限制。同步等待还受请求截止时间限制。窗口忙时跳过，后端不支持时不发请求。
 
-**强制探测会影响同一窗口的其他会话。** 实际发出 GetTree 前会撤销同窗旧控件的操作资格，`invalidatedActionableSnapshots` 是本次撤销的数量，即使超时也要检查。旧树仍可供查看和对比。重新绑定 `target` 本身仍会清空调用会话原有的快照，`-NoProbe` 不改变这一行为。
+按窗口 ID、代次和 PID 共享摘要，不跨窗口或共享节点、快照 ID。优先从有效快照提取摘要，复用同窗结果和正在进行的采集。正式读树等待同窗探测收尾，再采集自己的完整快照。后台任务不会持续占用窗口锁。释放、重新绑定后没有其他会话使用旧窗口时，丢弃未完成任务的迟到结果。
 
-`available` 表示读到了有用的节点。窗口外框可读时网页正文仍可能缺失。`limited`、`empty`、`timeout`、`access_denied` 和 `unknown` 为暂时结果，通常 30 秒后可重试。`unsupported` 表示后端报告不支持。探测失败不阻止绑定或截图。需要时可用 `cu info -ForceProbe` 手动复查，也可以直接尝试 `cu tree -Refresh`。
+`source` 表示来源，可能为 `probe`、`snapshot`、`cache`、`shared`、`skipped` 或 `backend`。`elapsedMs` 是采集耗时，`waitedMs` 是这次查询等待的时间。`cu info -Diagnostic` 在有记录时还显示 `firstGetTree`、`timeoutMs`、`rpcMs`、`parseMs`。RPC 计时含 SDK 调用和响应解码，解析计时覆盖 TCM 的快照处理和树索引。审计中 `getTree` 事件不含控件内容。
+
+`coverage` 只描述采集范围。仅标题栏及其后代为 `window`，存在正文为 `content`，发现可交互的内容节点为 `interactive`，空树为 `none`，证据不足为 `unknown`。标题栏中的自定义按钮仍可搜索和操作。结合 `titleBarNodes`、`contentNodes`、`interactiveContentNodes` 和 `sourceTruncated` 判断是否需要完整读取。仅标题栏返回 `limited`，不会限制后续操作。`available` 也不保证能读取浏览器正文。暂时结果如 `timeout`、`limited` 默认缓存 30 秒。
+
+**强制探测会撤销同窗控件的操作资格。** 查看 `invalidatedActionableSnapshots` 核对撤销数量，旧树仍可查看和对比。重新绑定 `target` 会清空本会话快照，`-NoProbe` 不改变这一行为。
 
 ## 读取与续页
 
@@ -68,7 +82,7 @@ if ($hit.matches -eq 1) {
 - `outputTruncated` 说明本次输出仍有未展示内容。`continuations` 提供父节点、偏移、剩余数量和原因（深度、子节点数、总数或字符预算）。长字段有 `nameLength` 等提示，可用 `element -Text` 取回。
 - `sourceTruncated` 反映 TC 的采集限制。未收到明确标记时为 `null`，此时 `searchComplete` 为假。未采集的控件无法靠翻页找回，虚拟列表也可能只暴露已加载的部分。可调整采集配置并重新读取。
 - 界面自行变化时用 `cu tree -Refresh` 或 `cu find -Refresh`。历史引用须显式指定快照 ID。控件文本可能包含个人数据，分享输出前请先检查。审计不记录节点、搜索表达式、正文或差异值。
-- 在 `config/user.local.json` 的 `accessibility` 调整默认值，服务重新启动后生效。自动探测由 `probeOnAcquire` 控制，默认 1500 ms、深度 5、30 个节点。正式采集默认深度 20、2000 个节点（`fetchMaxDepth`、`fetchMaxNodes`）。单字段预览 200 个字符，单次紧凑 JSON 预算 12000 个字符。缓存与搜索设置见下文。
+- 在 `config/user.local.json` 的 `accessibility` 调整默认值，服务重新启动后生效。轻量探测默认深度 5、30 个节点。正式采集默认深度 20、2000 个节点（`fetchMaxDepth`、`fetchMaxNodes`）。单字段预览 200 个字符，单次紧凑 JSON 预算 12000 个字符。缓存与搜索设置见下文。
 
 ## 正则与大小写
 

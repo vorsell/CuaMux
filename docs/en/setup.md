@@ -36,9 +36,17 @@ Environment variables override `config/user.local.json`, which overrides the [de
   "spacesd": "./tools/cua-spacesd.exe",
   "screenshotDir": "./screenshots",
   "results": { "pageChars": 4000 },
-  "accessibility": { "probeOnAcquire": true }
+  "accessibility": {
+    "probeMode": "async",
+    "probeWaitMs": 200,
+    "probeTimeoutMs": 1500,
+    "firstProbeTimeoutMs": 3000,
+    "asyncProbeTimeoutMs": 8000
+  }
 }
 ```
+
+When upgrading from 0.2, remove `probeOnAcquire` from local overrides. Set `probeMode` to `sync` for synchronous binding or `off` to disable automatic probing. Setup leaves existing overrides untouched. See [capability probes](accessibility.md#capability-probes).
 
 | Setting | Environment variable |
 |---|---|

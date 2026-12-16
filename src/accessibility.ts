@@ -1,5 +1,6 @@
 import {
   assert,
+  Fault,
   int,
   obj,
   type Session,
@@ -10,6 +11,8 @@ import {
   ProbeManager,
   type ProbeGuard,
   type ProbeMode,
+  type ProbeConfig,
+  type ReadStats,
 } from "./probe-manager.ts";
 import { SnapshotCache, type CacheOptions } from "./snapshot-cache.ts";
 import { regexHits, type RegexOptions } from "./tree-search.ts";
@@ -32,9 +35,8 @@ import { getTree, elementInput } from "./tc/accessibility.ts";
 
 export type AccessibilityConfig = TreeOptions &
   CacheOptions &
-  RegexOptions & {
-    probeOnAcquire: boolean;
-    probeTimeoutMs: number;
+  RegexOptions &
+  ProbeConfig & {
     probeMaxDepth: number;
     probeMaxNodes: number;
     fetchMaxDepth: number;
@@ -43,12 +45,15 @@ export type AccessibilityConfig = TreeOptions &
   };
 export function validateAccessibility(c: AccessibilityConfig) {
   obj(c);
-  assert(
-    typeof c.probeOnAcquire === "boolean" &&
-      typeof c.collapseAnonymous === "boolean",
-    "BAD_FLAG",
-  );
-  int(c.probeTimeoutMs, 100, 5000);
+  assert(typeof c.collapseAnonymous === "boolean", "BAD_FLAG");
+  assert(["off", "async", "sync"].includes(c.probeMode), "BAD_PROBE");
+  int(c.probeWaitMs, 0, 60000);
+  for (const ms of [
+    c.probeTimeoutMs,
+    c.firstProbeTimeoutMs,
+    c.asyncProbeTimeoutMs,
+  ])
+    int(ms, 100, 60000);
   int(c.probeMaxDepth, 1, 25);
   int(c.probeMaxNodes, 1, 500);
   int(c.fetchMaxDepth, 1, 25);
@@ -77,52 +82,79 @@ export class Accessibility {
     this.probes.backendSupported = value;
   }
   private cache: SnapshotCache;
-  constructor(config: AccessibilityConfig, rpc: Rpc) {
+  onRead?: (stats: ReadStats, probe: boolean, status: string) => void;
+  constructor(config: AccessibilityConfig, rpc: Rpc, rpcLimit?: number) {
     this.config = config;
     this.cache = new SnapshotCache(config);
     this.rpc = rpc;
     this.probes = new ProbeManager(
       config,
       this.cache,
-      async (t, end) => (await this.fetch(t, end, true)).tree,
+      async (t, timing) => (await this.fetch(t, timing, true)).tree,
+      rpcLimit,
     );
   }
-  private async fetch(t: Target, end: number, probe: boolean) {
-    const c = this.config,
-      ms = end - Date.now();
-    assert(ms > 0, "TIMEOUT");
-    const { snapshot, bytes } = await getTree(
-      this.rpc,
-      t,
-      {
-        maxDepth: probe ? c.probeMaxDepth : c.fetchMaxDepth,
-        maxNodes: probe ? c.probeMaxNodes : c.fetchMaxNodes,
-        maxBytes: c.snapshotMiB * MiB,
-      },
-      ms,
-    );
-    return { tree: indexTree(snapshot), bytes };
+  private async fetch(t: Target, timing: ReadStats, probe: boolean) {
+    const c = this.config;
+    const started = performance.now();
+    let status = "OK";
+    try {
+      const { snapshot, bytes } = await getTree(
+        async (...args) => {
+          try {
+            return await this.rpc(...args);
+          } finally {
+            timing.rpcMs = Math.round(performance.now() - started);
+          }
+        },
+        t,
+        {
+          maxDepth: probe ? c.probeMaxDepth : c.fetchMaxDepth,
+          maxNodes: probe ? c.probeMaxNodes : c.fetchMaxNodes,
+          maxBytes: c.snapshotMiB * MiB,
+        },
+        timing.timeoutMs,
+      );
+      return { tree: indexTree(snapshot), bytes };
+    } catch (e) {
+      status = e instanceof Fault ? e.code : "ERROR";
+      throw e;
+    } finally {
+      timing.parseMs = Math.max(
+        0,
+        Math.round(performance.now() - started) - (timing.rpcMs ?? 0),
+      );
+      this.onRead?.(timing, probe, status);
+    }
   }
   probe(
     t: Target,
-    key: string,
     end: number,
     mode: ProbeMode,
     guard?: ProbeGuard,
+    options?: Obj,
   ) {
-    return this.probes.probe(t, key, end, mode, guard);
+    return this.probes.probe(t, end, mode, guard, options);
   }
   sweep(live?: Map<string, Session>) {
     this.cache.sweep(live);
-    this.probes.sweep();
+    this.probes.sweep(live);
+  }
+  observe(windows: Target[]) {
+    this.probes.observe(windows);
+  }
+  close() {
+    this.probes.close();
   }
   discard(s: Session) {
     this.cache.discard(s);
   }
   gone(t: Target) {
+    this.probes.forget(t);
     this.cache.gone(t);
   }
   invalidate(t: Target) {
+    this.probes.forget(t);
     this.cache.invalidate(t);
   }
   local(s: Session, q: Obj) {
@@ -161,15 +193,14 @@ export class Accessibility {
   private async capture(
     s: Session,
     t: Target,
-    key: string,
     end: number,
     initial: string,
     current: () => Promise<Win>,
   ) {
-    return this.probes.capture(t, key, async () => {
+    return this.probes.capture(t, end, async (timing) => {
       assert(end > Date.now(), "TIMEOUT");
       this.cache.invalidate(t, false);
-      const data = await this.fetch(t, end, false);
+      const data = await this.fetch(t, timing, false);
       assert(geometry(await current()) === initial, "WINDOW_CHANGED");
       return this.cache.save(s, t, { ...data, geometry: initial });
     });
@@ -177,7 +208,6 @@ export class Accessibility {
   async read(
     s: Session,
     t: Target,
-    key: string,
     q: Obj,
     end: number,
     view: { win: Win; current: () => Promise<Win> },
@@ -189,7 +219,7 @@ export class Accessibility {
     )
       return this.local(s, q);
     const initial = geometry(view.win);
-    const capture = () => this.capture(s, t, key, end, initial, view.current);
+    const capture = () => this.capture(s, t, end, initial, view.current);
     if (q.action === "diff") {
       const baseline =
         q.from === undefined

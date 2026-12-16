@@ -70,7 +70,14 @@ function Invoke-TcmRequest($client,$request,[int]$ms=350,[long]$deadline=0){
     Assert-Rejected {& $cli acquire -NoProbe -ForceProbe} 'PROBE_CONFLICT'
     Assert-Rejected {& $cli acquire -ForceProbe} 'PROBE_TARGET_REQUIRED'
     Assert-Rejected {& $cli tree -NoProbe} 'BAD_PROBE'
-    Assert-Result ((& $cli info -ProbeTree).result.forceProbe) 'legacy probe alias'
+    Assert-Rejected {& $cli target Example -ProbeMode sync -NoProbe} 'PROBE_CONFLICT'
+    Assert-Rejected {& $cli info -ProbeTimeoutMs 1000} 'BAD_PROBE'
+    Assert-Rejected {& $cli target Example -ProbeMode off -ProbeTimeoutMs 1000} 'BAD_PROBE'
+    $sync=(& $cli target Example -ProbeMode Sync -ProbeTimeoutMs 2500).result
+    Assert-Result ($sync.probeMode -eq 'sync' -and $sync.probeTimeoutMs -eq 2500) 'probe settings forwarded'
+    Assert-Result ((& $cli info -ForceProbe -ProbeTimeoutMs 1200).result.probeTimeoutMs -eq 1200) 'manual timeout'
+    Assert-Result ($defaults.accessibility.probeMode -eq 'async') 'default async'
+    try {& $cli info -ProbeTree; throw 'Legacy switch accepted'}catch [System.Management.Automation.ParameterBindingException]{}
     Assert-Result ((& $cli info -ForceProbe).result.forceProbe) 'force probe'
     Assert-Result ((& $cli target Example -NoProbe).result.noProbe) 'skip probe'
     $info=& $cli info -Diagnostic

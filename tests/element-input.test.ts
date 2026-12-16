@@ -114,7 +114,7 @@ test("another reader or a forced probe supersedes action rights but not cached p
   };
   await run({ action: "element", snapshotId: click.snapshotId, id: 0 });
   await a.rejects(run(click), /STALE_SNAPSHOT/);
-  await run({ action: "info", probeTree: true });
+  await run({ action: "info", forceProbe: true });
   await a.rejects(run(set, other), /STALE_SNAPSHOT/);
   a.equal(calls.length, 0);
 });

@@ -14,7 +14,7 @@ try{
         if($other.accessibility.source -ne 'probe'){throw 'FORCE_NOT_RUN'}
         $cached=(cu target -Title $Title -Owner $owner -NoProbe).accessibility
         if($cached.source -ne 'cache'){throw 'NO_REUSE'}
-        $probe=(cu info -ProbeTree -Owner $owner).accessibility
+        $probe=(cu info -ForceProbe -Owner $owner).accessibility
         $tree=cu tree -Owner $owner -MaxChildren 3
         if(!$tree.nodes.Count){throw 'EMPTY_TEST_WINDOW'}
         $id=$tree.snapshotId

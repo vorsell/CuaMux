@@ -43,6 +43,9 @@ const native = await import("./win32.ts")
   .then((m) => m.win32)
   .catch(() => undefined);
 const desktop = new Desktop(backend.rpc, native, cfg);
+if (desktop.ax)
+  desktop.ax.onRead = (timing, probe, code) =>
+    audit({ action: "getTree", probe, code, ...timing });
 function status() {
   return {
     nativeWindows: !!native,
@@ -180,7 +183,7 @@ async function dispatch(q: Obj, signal: AbortSignal) {
       });
       if (!target) return lease;
       const accessibility = await sessions.use(lease, () =>
-        Promise.resolve(desktop.probeBound(target, end, mode)),
+        Promise.resolve(desktop.probeBound(target, end, mode, q)),
       );
       return {
         ...lease,
@@ -204,7 +207,7 @@ async function dispatch(q: Obj, signal: AbortSignal) {
           desktop.ax?.discard(s);
           return {
             ...s.target,
-            accessibility: await desktop.probeBound(s.target, end, mode),
+            accessibility: await desktop.probeBound(s.target, end, mode, q),
           };
         case "launch": {
           assert(
@@ -237,6 +240,7 @@ function shutdown(reason: string) {
   if (backend.closing) return;
   closing = true;
   audit({ action: "shutdown", reason });
+  desktop.ax?.close();
   backend.close();
   server.close();
   setTimeout(() => process.exit(0), 350);
@@ -281,6 +285,7 @@ function accept(socket: Socket) {
 }
 async function respond(socket: Socket, raw: string) {
   const start = Date.now();
+  let probeStats: Obj | undefined;
   let rpcDiagnostic: ReturnType<typeof auditRpc>;
   let q: Obj = {},
     code = "OK",
@@ -304,6 +309,21 @@ async function respond(socket: Socket, raw: string) {
     socket.once("close", () => abort.abort());
     const data = await dispatch(q, abort.signal);
     if (q.action === "acquire") q.session = obj(data).session;
+    if (
+      ["acquire", "target", "info"].includes(String(q.action)) &&
+      data &&
+      typeof data === "object"
+    ) {
+      const probe = (data as Obj).accessibility as Obj | undefined;
+      if (probe)
+        probeStats = {
+          status: probe.status,
+          source: probe.source,
+          coverage: probe.coverage,
+          waitedMs: probe.waitedMs,
+          elapsedMs: probe.elapsedMs,
+        };
+    }
     stop = q.action === "stop";
     if (q.action === "result") idleSince = 0;
     socket.end(
@@ -341,6 +361,7 @@ async function respond(socket: Socket, raw: string) {
             : undefined,
         code,
         rpc: rpcDiagnostic,
+        probe: probeStats,
         elapsedMs: Date.now() - start,
       });
     if (stop) setTimeout(() => shutdown("MANUAL_STOP"), 500);
