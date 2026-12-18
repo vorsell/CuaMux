@@ -14,7 +14,7 @@ $null=New-Item -ItemType Directory -Path $testRoot
 Push-Location $testRoot
 try{
     $null=New-Item -ItemType Directory -Path scripts,config,caller
-    foreach($file in 'cu.ps1','Invoke-Tcm.ps1','lease.ps1','screenshots.ps1','accessibility.ps1','config.ps1','results.ps1','results.format.ps1xml'){
+    foreach($file in 'cu.ps1','Invoke-Tcm.ps1','management.ps1','lease.ps1','screenshots.ps1','accessibility.ps1','config.ps1','results.ps1','results.format.ps1xml'){
         Copy-Item -LiteralPath "$project/scripts/$file" -Destination scripts
     }
     # The offline fixture must not set real key ACLs or share the startup mutex.

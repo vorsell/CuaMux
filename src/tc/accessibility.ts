@@ -33,6 +33,21 @@ function rectangle(value: unknown): Rect | undefined {
     return;
   return { x, y, width, height };
 }
+// Retain only a boolean hint, never expose raw accessibility attributes.
+function captionRole(role: string, nativeRole: string, attrs: Obj) {
+  if (!/^(button|menu_?item)$/i.test(role)) return false;
+  const names = [
+    nativeRole,
+    text(attrs.automationId),
+    text(attrs.AutomationId),
+    text(attrs.automation_id),
+  ];
+  return names.some((id) =>
+    /^(?:system|window|caption|titlebar)?(?:minimize|maximize|restore|close|systemmenu)(?:button)?$/i.test(
+      id,
+    ),
+  );
+}
 function decodeNode(value: unknown) {
   const r = obj(value);
   const states = strings(r.states),
@@ -51,6 +66,7 @@ function decodeNode(value: unknown) {
     states,
     role,
     nativeRole,
+    caption: captionRole(role, nativeRole, obj(r.attributes ?? {})),
     name: text(r.name),
     value: secret ? "" : text(r.value),
     description: secret ? "" : text(r.description),

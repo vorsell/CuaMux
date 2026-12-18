@@ -8,6 +8,62 @@
   "startupSeconds": 14,
   "leaseSeconds": 900,
   "idleSeconds": 60,
+  "idleAction": "auto",
+  "chainSeconds": 5,
+  "pause": {
+    "policy": "afterStep",
+    "whilePaused": "queue"
+  },
+  "emergencyStop": {
+    "enabled": false,
+    "hotkey": "Ctrl+Alt+F10",
+    "consume": true,
+    "followElevation": true,
+    "requireManualResume": true
+  },
+  "queue": {
+    "ttlSeconds": 60,
+    "maxTotal": 128,
+    "maxPerSession": 16,
+    "resultSeconds": 300,
+    "resultMiB": 8
+  },
+  "gui": {
+    "enabled": false,
+    "startWithManager": true,
+    "startupMode": "tray",
+    "closeToTray": true,
+    "minimizeToTray": true,
+    "restartOnCrash": true,
+    "restartWindowSeconds": 60,
+    "restartLimit": 3,
+    "theme": "system",
+    "language": "system",
+    "selfPolicy": "deny"
+  },
+  "management": {
+    "enabled": true,
+    "autoAssign": true,
+    "takeoverIdleSeconds": 1800,
+    "lifetime": "manager",
+    "durationSeconds": 1800,
+    "renewal": "activity"
+  },
+  "requests": {
+    "confirmation": "auto",
+    "timeoutSeconds": 120
+  },
+  "elevation": {
+    "enabled": true,
+    "allowAtStartup": true,
+    "elevateOnStartup": false,
+    "allowAtRuntime": true,
+    "lifetime": "timed",
+    "reuse": "session",
+    "idleSeconds": 300,
+    "maxSeconds": 1800,
+    "port": 0
+  },
   "requestSeconds": 60,
   "rpcSeconds": 8,
   "waitSeconds": 10,

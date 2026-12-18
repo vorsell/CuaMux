@@ -5,6 +5,7 @@ import { validateWait, type Win } from "./wait.ts";
 
 import { treeActions, validateTree } from "./tree.ts";
 
+export const pairedInput = ["hold", "keydown", "keyup", "down", "up"];
 const foregroundOnly = [
   "focus",
   "minimize",
@@ -14,11 +15,7 @@ const foregroundOnly = [
   "move-window",
   "close",
   "move",
-  "hold",
-  "keydown",
-  "keyup",
-  "down",
-  "up",
+  ...pairedInput,
 ];
 const pointer = [
   "click",

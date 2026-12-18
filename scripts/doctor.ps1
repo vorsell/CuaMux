@@ -18,6 +18,8 @@ function Get-TcmDoctor($root,$cfg,[bool]$live){
     $passed=$nativeOK -and $binaryOK -and $sdkExists -and [version]$ver.TrimStart('v') -ge [version]'24.12.0'
     $manager='offline'
     $compatibility=$null
+    $privilege=$null
+    $backend=$null
     $runtime=$null
     try{
         if($live -and $passed){$runtime=New-TcmRuntime $root $cfg}
@@ -29,11 +31,15 @@ function Get-TcmDoctor($root,$cfg,[bool]$live){
         if($runtime){
             $client=New-TcmClient $runtime 'doctor' $true 'doctor' ''
             if($live -and $passed){Start-TcmIfNeeded $client}
-            $reply=Invoke-TcmRequest $client @{action='status'}
+            $action=if($live -and $passed){'wake'}else{'status'}
+            $reply=Invoke-TcmRequest $client @{action=$action}
+            if($live -and $passed){Assert-TcmResponse $reply}
             if($reply -and $reply.ok){
-                $manager='running'
+                $manager=$reply.data['state'] ?? 'running'
+                $privilege=$reply.data['privilege']
+                $backend=$reply.data['backend']
                 $compatibility=$reply.data['compatibility']
-                if(!$compatibility){$manager='update_required'}
+                if(!$compatibility -and $manager -ne 'standby'){$manager='update_required'}
             }elseif($reply){$manager=$reply.error}
         }
     }catch{
@@ -44,5 +50,5 @@ function Get-TcmDoctor($root,$cfg,[bool]$live){
     try{$portBusy=@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object Port) -contains $cfg.port}
     catch [System.Management.Automation.MethodInvocationException]{Write-Warning 'PORT_CHECK_UNAVAILABLE: cannot enumerate TCP listeners.'}
     [pscustomobject]@{node=$ver;nativeWindows=$nativeOK;sdkExists=$sdkExists;sdkVersion=$sdkVersion;binaryHashOK=$binaryOK;port=$cfg.port;portBusy=$portBusy;managerLogs="$root\logs";cuaLogs=$cfg.cuaLogs
-        startupSeconds=$seconds;manager=$manager;compatibility=$compatibility;checksPassed=($passed -and (!$live -or $null -ne $compatibility))}
+        startupSeconds=$seconds;manager=$manager;backend=$backend;privilege=$privilege;compatibility=$compatibility;checksPassed=($passed -and (!$live -or $null -ne $compatibility))}
 }

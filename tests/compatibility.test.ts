@@ -239,3 +239,94 @@ test("transport timeout cancels the SDK and malformed responses are sanitized", 
       !JSON.stringify(e).includes("private"),
   );
 });
+test("explicit pair limitation rejects hold and mixed batches before sending anything", async () => {
+  const { win, d, run } = setup();
+  const calls: string[] = [];
+  const { rpc, info } = await inspectClient(
+    {
+      jsonMethods: () => [...inventory],
+      callJson: async (m) => {
+        if (m === methods.capabilities)
+          return JSON.stringify({
+            ...caps,
+            features: caps.features.map((f) =>
+              f.name === "background_input"
+                ? {
+                    ...f,
+                    limitation:
+                      "pointer/key down-up pairs are not available; use click, drag, press or hotkey",
+                  }
+                : f,
+            ),
+          });
+        if (m === methods.list) return JSON.stringify({ windows: [win] });
+        calls.push(m);
+        return JSON.stringify({ report: { delivery: "DELIVERY_FOREGROUND" } });
+      },
+    },
+    "0.31.22",
+    remaining,
+  );
+  a.equal(info.inputPairs, false);
+  a.equal(parseCapabilities(caps).inputPairs, null);
+  a.doesNotMatch(JSON.stringify(info), /down-up/);
+  const hold = { action: "hold", key: "Ctrl", duration: 50, foreground: true };
+  d.rpc = rpc;
+  const unsupported = (e: unknown) =>
+    e instanceof Fault &&
+    e.code === "UNSUPPORTED" &&
+    obj(e.details).feature === "inputPairs" &&
+    obj(e.details).dispatched === false;
+  await a.rejects(run(hold), unsupported);
+  for (const m of [methods.keyboard, methods.pointer])
+    for (const k of ["up", "down"])
+      await a.rejects(rpc(m, { [k]: {} }, 500), /UNSUPPORTED/);
+  d.inputPairs = info.inputPairs;
+  const key = { action: "key", key: "a", foreground: true };
+  await a.rejects(
+    run({ action: "run", steps: [key, hold] }),
+    (e) =>
+      unsupported(e) &&
+      e instanceof Fault &&
+      obj(e.details).step === 2 &&
+      obj(e.details).completed === 0,
+  );
+  a.deepEqual(calls, []);
+  a.equal(d.releaseUnconfirmed, false);
+  await run(key);
+  a.deepEqual(calls, [methods.keyboard]);
+});
+test("only an explicit typed rejection can skip key cleanup when capabilities are unknown", async () => {
+  for (const definitive of [true, false]) {
+    const { d, win, run } = setup();
+    const actions: string[] = [];
+    d.rpc = transport({
+      callJson: async (method, data) => {
+        if (method === methods.list) return JSON.stringify({ windows: [win] });
+        const down = !!JSON.parse(data).down;
+        actions.push(down ? "down" : "up");
+        if (!down) throw { tag: "Transport" };
+        if (definitive) throw { tag: "Unsupported" };
+        throw Error("possibly unsupported");
+      },
+    });
+    await a.rejects(
+      run({ action: "hold", foreground: true, key: "Ctrl", duration: 20 }),
+      (e) => {
+        if (!(e instanceof Fault)) return false;
+        const detail = obj(e.details);
+        return definitive
+          ? e.code === "UNSUPPORTED" &&
+              detail.inputRejected === true &&
+              detail.dispatched === false &&
+              detail.rpcDispatched !== false
+          : e.code === "RELEASE_UNCONFIRMED" &&
+              detail.causeCode === "UNSUPPORTED" &&
+              detail.releaseCode === "RPC_FAILED" &&
+              detail.dispatched === null;
+      },
+    );
+    a.equal(d.releaseUnconfirmed, !definitive);
+    a.deepEqual(actions, definitive ? ["down"] : ["down", "up"]);
+  }
+});

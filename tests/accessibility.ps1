@@ -52,5 +52,5 @@ try{
 }finally{
     $null=cu release -Session $first.session -Owner $owner
     $state=cu status
-    if($state.instance -eq $first.instance -and !$state.pinned -and !$state.leases){cu stop -Json}
+    if($state.instance -eq $first.instance -and !$state.pinned -and !$state.leases){cu stop -Owner $owner -Json}
 }

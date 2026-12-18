@@ -136,10 +136,7 @@ export function pointer(
           to: event.to,
           button,
           modifiers: modifiers(event.modifiers),
-          duration: {
-            seconds: String(Math.floor(event.durationMs / 1000)),
-            nanos: (event.durationMs % 1000) * 1000000,
-          },
+          duration: `${event.durationMs / 1000}s`,
         },
       };
       break;

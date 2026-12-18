@@ -25,6 +25,24 @@ export type Entry = Capture & {
 export class SnapshotCache {
   private entries = new Map<string, Entry>();
   private cfg: CacheOptions;
+  private instances = new WeakMap<Target, string>();
+  bind(t: Target, instance: string) {
+    const prev = this.instances.get(t);
+    assert(prev === undefined || prev === instance, "STALE_EXECUTOR");
+    this.instances.set(t, instance);
+  }
+  private same(t: Target, other: Target) {
+    return (
+      t.pid === other.pid &&
+      t.id === other.id &&
+      t.epoch === other.epoch &&
+      this.instances.get(t) === this.instances.get(other)
+    );
+  }
+  retire(instance: string) {
+    for (const [id, e] of this.entries)
+      if (this.instances.get(e.target) === instance) this.entries.delete(id);
+  }
   constructor(cfg: CacheOptions) {
     this.cfg = cfg;
   }
@@ -49,28 +67,20 @@ export class SnapshotCache {
   }
   gone(t: Target) {
     for (const [id, e] of this.entries)
-      if (e.target.id === t.id && e.target.epoch === t.epoch)
-        this.entries.delete(id);
+      if (this.same(e.target, t)) this.entries.delete(id);
   }
   // Internal peek for a capability summary, never promoted or touched by a different session.
   probeTree(t: Target) {
     this.sweep();
     for (const e of this.entries.values()) {
-      if (
-        e.current &&
-        e.actionable &&
-        e.target.id === t.id &&
-        e.target.epoch === t.epoch &&
-        e.target.pid === t.pid
-      )
-        return e.tree;
+      if (e.current && e.actionable && this.same(e.target, t)) return e.tree;
     }
   }
   invalidate(t: Target, dirty = true) {
     this.sweep();
     let count = 0;
     for (const e of this.entries.values())
-      if (e.target.id === t.id && e.target.epoch === t.epoch) {
+      if (this.same(e.target, t)) {
         if (e.actionable) count++;
         e.actionable = false;
         if (dirty) e.dirty = true;

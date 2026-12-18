@@ -119,7 +119,7 @@ async function bounded<T>(promise: Promise<T>, until: number) {
   }
 }
 
-// Each Manager owns one TC backend. Only a real read consumes the first-call budget.
+// One probe manager per execution generation. Only a real read consumes the first-call budget.
 export class ProbeManager {
   backendSupported?: boolean;
   private results = new Map<string, { value: Summary; until: number }>();

@@ -70,7 +70,7 @@ cu doctor -Live -Json
 (cu status).compatibility
 ```
 
-Plain `doctor` checks Node, SDK presence, native bindings and the binary hash without starting a service. Expect `compatibility=null` when `manager=offline`. A null `portBusy` means listener information was unavailable. `-Live` starts a service on demand and checks loaded components without binding a window or sending input.
+Plain `doctor` checks Node, SDK presence, native bindings and the binary hash without starting a service. Expect `compatibility=null` when `manager=offline` or `standby`. A null `portBusy` means listener information was unavailable. `-Live` wakes TC and checks loaded components without binding a window or sending input. `backend.lastError` records a backend failure until a successful wake.
 
 - `sdkVersion` describes the file on disk. `compatibility.sdkVersion` describes the loaded SDK. Check `rpc.missing` for missing methods and `disabled` for unavailable calls.
 - `ok` means the inventory and capability checks passed. `partial` indicates unknowns and `degraded` indicates missing functionality. Test delivery in the target app. A backend reporting `background_input=false` rejects background input.

@@ -60,18 +60,32 @@ cu release -Context notes
 
 ## Service lifecycle
 
+A running Manager requires control for `cu sessions -All` and `cu history -All`. When a controller exists, only that caller can stop or restart it. Check `cu control -Status`. See [Management and elevation](permissions.md).
+
 | Command | Effect |
 |---|---|
 | `cu version`, `cu config` | Show the local version or resolved settings. |
 | `cu status` | Check service status and cached capabilities without starting it. |
-| `cu start` | Keep the Manager running until explicitly stopped. |
+| `cu start` | Wake TC and pin the Manager. See the idle policies below. |
 | `cu stop`, `cu restart` | Require an idle service with no sessions. Restart invalidates old references. |
 | `cu sessions`, `cu sessions -All` | List this owner's sessions or all sessions. |
 | `cu heartbeat` | Renew the current lease. |
 | `cu release` | Release the current context. |
 | `cu release -All` | Release matching PowerShell credentials held by this owner in this project. Other owners and independent TypeScript clients are unaffected. |
 
-`windows` and `acquire` start the service on demand. Successful session operations renew the lease. Status, session lists and history do not. An unpinned Manager exits after 60 idle seconds by default once all sessions have ended.
+Use `cu acquire -Context notes -LeaseSeconds 3600` for a one-hour lease. Set the duration at acquisition only (1–86400 seconds, default 900). Successful session operations and `cu heartbeat -Context notes` renew it for that duration. The heartbeat returns `leaseSeconds` and `expires` in Unix milliseconds. Status, session lists and history do not renew it.
+
+In `cu status`, `running` indicates Manager availability. During `state=standby` the management API remains online. Check `backend.state` for startup or shutdown in progress. An unbound `acquire` only needs the Manager. Window listing, binding with `acquire` or `target`, `start`, `doctor -Live` and confirmed app launches wake TC on demand. Concurrent callers share one startup result. An unexpected backend exit clears bindings and action references. Check the last input outcome and use `cu target` to bind again.
+
+Set `idleSeconds` (default 60) and `idleAction` in `config/user.local.json`. Window bindings and pending work keep TC active.
+
+| `idleAction` | On idle timeout |
+|---|---|
+| `auto` (default), `exit` | Exit when unpinned and session-free. Otherwise release TC and retain the Manager. |
+| `standby` | Retain the Manager and release idle TC. |
+| `keepAlive` | Retain the Manager and any running TC backend. |
+
+`cu start` pins this Manager. Idle TC can still be released. Standby preserves unbound leases and their expiration times. Restarting the Manager invalidates prior credentials.
 
 ## Select and manage windows
 
@@ -150,6 +164,10 @@ cu drag 100 100 300 200 -Duration 500
 ```
 
 `right`, `middle` and `double` select other click types. Clicks and keys accept `-Ctrl`, `-Alt` and `-Shift`. Scroll arguments are `x y dy [dx]`, in lines from -100 to 100 per direction. Foreground input requires focus. `move` and `hold` require foreground mode. Pair `down/up` and `keydown/keyup` in the same foreground batch.
+
+`drag -Duration` accepts 1 to 3000 milliseconds and defaults to 300. TCM encodes the request as a duration string in seconds. TC controls the actual timing. On Windows with TC 0.19.1, foreground drags over the same distance took about half a second each for requests of 100, 1000 and 3000 ms.
+
+Once TC is running, check `(cu status -Full).compatibility.inputPairs`. The Windows build of TC 0.19.1 we tested explicitly reports that separate press and release events are unavailable. When this field is `false`, TCM rejects `hold`, `keydown/keyup` and `down/up` before running any step in the batch. The error is `UNSUPPORTED` with `feature=inputPairs` and `dispatched=false`. Use `key`, `hotkey`, `click` or `drag` when appropriate. A value of `null` means the capability is unknown.
 
 The first five commands only wait. The last two send one click when ready.
 

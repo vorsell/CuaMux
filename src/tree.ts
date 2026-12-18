@@ -1,5 +1,5 @@
 import { probeMode } from "./probe-manager.ts";
-import { assert, int, str, type Obj } from "./core.ts";
+import { assert, int, str, type Obj, type Rect } from "./core.ts";
 import { boundsSpace, type Projection } from "./geometry.ts";
 import { interactive, matcher, validateSearch } from "./tree-search.ts";
 import type { Snapshot } from "./tc/accessibility.ts";
@@ -25,11 +25,10 @@ const identifier = (v: unknown) =>
 const fields = ["name", "value", "description"] as const;
 
 // Preserve raw relationships independently of folding, text previews and search.
-export function indexTree({
-  snapshotId,
-  nodes: rows,
-  sourceTruncated,
-}: Snapshot) {
+export function indexTree(
+  { snapshotId, nodes: rows, sourceTruncated }: Snapshot,
+  windowBounds?: Rect,
+) {
   const byId = new Map<string, Node>(),
     roots: Node[] = [],
     nodes: Node[] = [],
@@ -38,6 +37,19 @@ export function indexTree({
     const { id, parentId, rawDepth } = row;
     assert(!byId.has(id), "BAD_TREE");
     while (stack.length && stack.at(-1)!.rawDepth >= rawDepth) stack.pop();
+    // Sparse UIA output can jump from a caption button at depth 5 to a
+    // full-window document at depth 8. Never infer that the button owns it.
+    if (parentId === undefined && row.role === "document") {
+      const previous = stack.at(-1);
+      if (
+        previous?.role === "button" &&
+        previous.bounds &&
+        row.bounds &&
+        row.bounds.width > previous.bounds.width &&
+        row.bounds.height > previous.bounds.height
+      )
+        stack.pop();
+    }
     const parent = parentId === undefined ? stack.at(-1) : byId.get(parentId);
     assert(parentId === undefined || parent, "BAD_TREE_PARENT");
     const n: Node = {
@@ -69,7 +81,14 @@ export function indexTree({
       next = child.end;
     }
   }
-  return { snapshotId, byId, roots, nodes, sourceTruncated };
+  return {
+    snapshotId,
+    byId,
+    roots,
+    nodes,
+    sourceTruncated,
+    ...(windowBounds ? { windowBounds } : {}),
+  };
 }
 
 export const treeActions = ["tree", "find", "element", "snapshot", "diff"];

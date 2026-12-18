@@ -10,6 +10,7 @@ import {
 } from "./compatibility.ts";
 import { rpcFault } from "./errors.ts";
 type Client = {
+  uniffiDestroy?: () => void;
   callJson: (
     method: string,
     json: string,
@@ -41,12 +42,28 @@ export function transport(client: Client): Rpc {
       ]);
       return obj(JSON.parse(result));
     } catch (e) {
-      throw rpcFault(
+      const fault = rpcFault(
         method,
         e,
         performance.now() - started,
         ctl.signal.aborted,
       );
+      // Only a typed capability rejection rules out a delivered down event.
+      // Messages containing "unsupported" and timeouts remain ambiguous.
+      const tag = (e as { tag?: unknown } | null)?.tag;
+      if (
+        fault.code === "UNSUPPORTED" &&
+        args.down !== undefined &&
+        (method === methods.keyboard || method === methods.pointer) &&
+        (tag === "Unsupported" ||
+          tag === "CapabilityMissing" ||
+          tag === "HostCapabilityMissing")
+      )
+        throw new Fault(fault.code, {
+          ...obj(fault.details),
+          inputRejected: true,
+        });
+      throw fault;
     } finally {
       clearTimeout(timer);
     }
@@ -96,10 +113,15 @@ export async function inspectClient(
       (args.delivery === delivery(false) ||
         (args.target as { delivery?: unknown } | undefined)?.delivery ===
           delivery(false));
-    if (background || info.disabled.includes(method))
+    const pairUnavailable =
+      info.inputPairs === false &&
+      (method === methods.keyboard || method === methods.pointer) &&
+      (args.down !== undefined || args.up !== undefined);
+    if (pairUnavailable || background || info.disabled.includes(method))
       throw new Fault("UNSUPPORTED", {
         ...(rpcFault(method, { tag: "CapabilityMissing" }, 0)
           .details as object),
+        ...(pairUnavailable ? { feature: "inputPairs" } : {}),
         rpcDispatched: false,
       });
     return send(method, args, ms);
@@ -107,16 +129,36 @@ export async function inspectClient(
   return { info, rpc: checked };
 }
 
-export async function connector(path: string, address: string, token: string) {
+export async function connector(
+  path: string,
+  address: string,
+  token: string,
+  home: string,
+) {
   const sdk = await import(pathToFileURL(path).href);
   if (typeof sdk.embedded !== "function")
     throw new Fault("SDK_INCOMPATIBLE", { api: "embedded" });
-  const embedded = sdk.embedded(),
+  const embedded = sdk.embedded({
+      spacesHome: home,
+      accountFromSession: false,
+    }),
     version =
       typeof sdk.cuaSdkVersion === "function" ? sdk.cuaSdkVersion() : null;
   if (typeof embedded.spacesd !== "function")
     throw new Fault("SDK_INCOMPATIBLE", { api: "spacesd" });
-  return async (remaining: () => number, connected: () => void) => {
+  let closed = false,
+    active: Client | undefined;
+  const dispose = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      active?.uniffiDestroy?.();
+    } finally {
+      active = undefined;
+      embedded.uniffiDestroy?.();
+    }
+  };
+  const connect = async (remaining: () => number, connected: () => void) => {
     let client: Client;
     try {
       client = await embedded.spacesd("http://" + address, token, {
@@ -132,7 +174,21 @@ export async function connector(path: string, address: string, token: string) {
         throw new Fault("SPACESD_CONNECT_FAILED", { category: tag });
       throw new Fault("SPACESD_CONNECT_PENDING");
     }
-    connected();
-    return inspectClient(client, version, remaining);
+    try {
+      if (closed) throw new Fault("SPACESD_EXITED");
+      connected();
+      const inspected = await inspectClient(client, version, remaining);
+      if (closed) throw new Fault("SPACESD_EXITED");
+      active = client;
+      return inspected;
+    } catch (e) {
+      try {
+        client.uniffiDestroy?.();
+      } catch {
+        /* keep the connection error */
+      }
+      throw e;
+    }
   };
+  return Object.assign(connect, { dispose });
 }

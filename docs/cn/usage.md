@@ -76,18 +76,32 @@ cu release -Context notes
 
 ## 服务生命周期
 
+运行中的 Manager 要求管理者才能使用 `cu sessions -All` 和 `cu history -All`。已有管理者时，停止和重启也由其执行。用 `cu control -Status` 查看自己是否持有管理权。详见[管理权与提权](permissions.md)。
+
 | 命令 | 用途 |
 |---|---|
 | `cu version`、`cu config` | 查看项目版本、当前配置 |
 | `cu status` | 查看服务状态、启动预算和缓存的兼容性报告，不主动启动服务 |
-| `cu start` | 手动保持服务运行，取消空闲自动退出 |
+| `cu start` | 唤醒 TC 并固定 Manager，空闲行为见下表 |
 | `cu stop`、`cu restart` | 停止或重启；有活跃会话或其他请求时会拒绝 |
 | `cu sessions`、`cu sessions -All` | 查看当前 Owner 或所有 Owner 的会话 |
 | `cu heartbeat` | 为当前会话续期 |
 | `cu release` | 释放当前 Context 对应的会话 |
 | `cu release -All` | 仅释放当前 Owner 在本项目持有匹配凭证的 PowerShell 会话，不涉及其他 Owner 或独立的 TypeScript 客户端 |
 
-`windows` 和 `acquire` 会按需启动服务。正常情况下不必手动启停。成功的会话操作会续期，查询 `status`、`sessions` 或 `history` 不会。最后的会话释放或过期后，自动启动的服务默认空闲 60 秒退出。重启服务不会恢复旧会话。
+用 `cu acquire -Context notes -LeaseSeconds 3600` 创建有效期一小时的会话。时长仅在申请时设置，范围 1～86400 秒，默认 900 秒。成功的会话操作和 `cu heartbeat -Context notes` 按该时长续期。`heartbeat` 返回 `leaseSeconds` 和到期时间 `expires`（Unix 毫秒）。状态、会话列表和历史查询不续期。
+
+`cu status` 的 `running` 表示 Manager 是否在线。`state=standby` 时管理接口可用，`backend.state` 说明 TC 是否正在启停。无目标的 `acquire` 只需 Manager。`windows`、带目标的 `acquire`、`target`、`start`、`doctor -Live` 和经确认的应用启动会按需唤醒 TC。同一轮唤醒共用一次启动结果。后台意外退出会清除原窗口绑定和操作引用，需用 `cu target` 重新选择目标。请先核实上一条输入的结果。
+
+在 `config/user.local.json` 中用 `idleSeconds` 设置空闲时间（默认 60 秒），用 `idleAction` 选择策略。有窗口绑定或在途操作时保持运行。
+
+| `idleAction` | 空闲到期行为 |
+|---|---|
+| `auto`（默认）、`exit` | 未固定且没有会话时退出。已固定或还有未绑定的会话时释放 TC，保留 Manager |
+| `standby` | 始终保留 Manager，释放空闲 TC |
+| `keepAlive` | 保留 Manager 和已经启动的 TC |
+
+`cu start` 固定本次 Manager，空闲时仍可释放 TC。待机保留未绑定会话及各自的到期时间。Manager 重启后旧凭证失效。
 
 配置项 `startupSeconds` 默认为 14 秒，可设为 2～120 的整数。取得启动互斥锁后，PowerShell 就绪检查、Node 启动、后端连接和能力检查共用一个截止时间。等待互斥锁另计，普通请求与单次 RPC 的超时仍由 `requestSeconds` 和 `rpcSeconds` 控制。
 
@@ -189,6 +203,10 @@ cu drag 100 100 300 200 -Duration 500
 ```
 
 `right`、`middle`、`double` 分别执行右键、中键、双击。点击和按键可带 `-Ctrl`、`-Alt`、`-Shift`。`scroll` 参数为 `x y dy [dx]`，按行滚动，每个方向为 -100～100。前台输入需要焦点。`move` 和 `hold` 仅支持前台，`down/up`、`keydown/keyup` 必须在同一前台批次配对。
+
+`drag -Duration` 接受 1～3000 毫秒，默认 300。TCM 将请求时长转换为秒数字符串，实际耗时由 TC 决定。Windows 上实测 TC 0.19.1 相同距离的前台拖拽请求 100、1000 和 3000 毫秒，均约半秒完成。
+
+TC 启动后可查 `(cu status -Full).compatibility.inputPairs`。本机实测 TC 0.19.1 明确不支持单独按下和松开，值为 `false`。TCM 在执行前拒绝 `hold`、`keydown/keyup`、`down/up`，返回 `UNSUPPORTED`、`feature=inputPairs` 和 `dispatched=false`。批次中有这类步骤时，整批不执行。可按需要选用 `key`、`hotkey`、`click` 或 `drag`。`null` 表示尚无明确声明。
 
 下面前五条只等待，最后两条满足条件后会点击一次。
 

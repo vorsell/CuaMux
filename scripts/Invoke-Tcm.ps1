@@ -4,10 +4,19 @@ param(
     [Parameter(Position=0)][string]$Action='status',
     [Parameter(Position=1)][string]$A,[Parameter(Position=2)][string]$B,
     [Parameter(Position=3)][string]$C,[Parameter(Position=4)][string]$D,
-    [int]$Page,[string]$Search,[int]$Skip,[switch]$Paged,[switch]$Full,
+    [string]$Page,[string]$Search,[int]$Skip,[switch]$Paged,[switch]$Full,
     [string]$Owner,[string]$Context=$env:TCM_CONTEXT,[string]$Session,[switch]$All,
+    [ValidateSet('off','tray','window')][string]$Gui,[switch]$Show,[switch]$Hide,[switch]$Restart,[switch]$Exit,
+    [ValidateSet('finish','afterStep','cancelPending')][string]$Policy,[switch]$Drain,[switch]$IncludeInput,
+    [ValidateRange(1,2592000)][int]$AfterSeconds,[ValidateRange(1,2592000)][int]$IdleSeconds,[string]$At,[switch]$WhenNoSessions,
+    [switch]$Queue,[ValidateRange(1,3600)][int]$QueueTtlSeconds,
+    [switch]$Elevated,[switch]$Status,[switch]$Acquire,[switch]$Release,[switch]$Renew,[switch]$Shutdown,
+    [switch]$List,[switch]$Cancel,[switch]$Deny,[switch]$Confirm,[string]$RequestId,
+    [ValidateSet('Control','Elevation')][string]$Type,[string]$Reason,[string[]]$Abilities,
+    [ValidateRange(1,86400)][int]$DurationSeconds,[ValidateRange(1,100000)][int]$MaxOperations,
     [string]$Target,[Alias("Pid")][int]$ProcessId,[string]$WindowId,[string]$Title,
     [string]$Space,[string]$Frame,[int[]]$Region,[string]$Format,[int]$Quality,[int]$MaxDimension,
+    [ValidateRange(1,86400)][int]$LeaseSeconds,[switch]$Privilege,
     [switch]$Diagnostic,[switch]$Live,[switch]$Bounds,[ValidateSet('off','async','sync')][string]$ProbeMode,[ValidateRange(100,60000)][int]$ProbeTimeoutMs,
     [switch]$ForceProbe,[switch]$NoProbe,[string]$Snapshot,[switch]$Refresh,[string]$Node,[int]$Depth,[int]$MaxChildren,[int]$MaxNodes,
     [int]$Offset,[switch]$Raw,[string]$Id,[string]$Name,[string]$Value,[string]$Role,[string[]]$State,
@@ -26,8 +35,17 @@ $root=Split-Path $PSScriptRoot
 $cfg=Get-TcmConfig $root
 $Action=$Action.ToLowerInvariant()
 $canPage=$Action -in 'windows','history','logs','sessions','info','run','target','wait-window','wait-focus','wait-pointer-inside','status','launch','focus','move-window','resize','restore','maximize','minimize'
-if($Action -ne 'result' -and ($PSBoundParameters.ContainsKey('Page') -or $PSBoundParameters.ContainsKey('Skip') -or $PSBoundParameters.ContainsKey('Search'))){throw 'RESULT_ACTION_REQUIRED'}
+if($Action -ne 'result' -and (($Action -ne 'gui' -and $PSBoundParameters.ContainsKey('Page')) -or $PSBoundParameters.ContainsKey('Skip') -or $PSBoundParameters.ContainsKey('Search'))){throw 'RESULT_ACTION_REQUIRED'}
 $saveRequested=$PSBoundParameters.ContainsKey('Save')
+if($Action -eq 'result' -and $PSBoundParameters.ContainsKey('Page')){$PSBoundParameters['Page']=[int]$Page}
+if($QueueTtlSeconds -and !$Queue){throw 'QUEUE_REQUIRED'}
+if($Queue -and ($saveRequested -or $Paged -or $Action -notin 'info','shot','run','tree','find','snapshot','element','diff','wait','wait-window','wait-focus','wait-pointer-inside','wait-stable','wait-change','click','set','double','right','middle','move','scroll','drag','down','up','type','hotkey','key','hold','keydown','keyup','close','focus','move-window','resize','restore','maximize','minimize')){throw 'BAD_QUEUE_ACTION'}
+if($Gui -and $Action -notin 'start','restart'){throw 'BAD_GUI_ACTION'}
+if(($Show -or $Hide -or $Restart -or $Exit) -and $Action -ne 'gui'){throw 'BAD_GUI_ACTION'}
+if(($Policy -or $Drain) -and $Action -ne 'pause'){throw 'BAD_PAUSE_ACTION'}
+if($IncludeInput -and $Action -ne 'resume'){throw 'BAD_RESUME_ACTION'}
+$timed=$AfterSeconds -or $IdleSeconds -or $PSBoundParameters.ContainsKey('At') -or $WhenNoSessions
+if($timed -and $Action -ne 'stop'){throw 'BAD_STOP_SCHEDULE'}
 if($Paged -and (!$canPage -or $Full -or $saveRequested -or $Base64 -or $Shot -or $Summary)){throw 'BAD_OUTPUT_MODE'}
 if($Summary -and $Action -notin 'run','diff'){throw 'BAD_TREE_ACTION'}
 if($Action -eq 'run' -and $Summary -and ($saveRequested -or $Base64 -or $Shot)){throw 'SUMMARY_CONFLICT'}
@@ -39,6 +57,8 @@ if($hasProbeTimeout -and ($NoProbe -or $ProbeMode -eq 'off' -or ($Action -notin 
 if($ForceProbe -and $NoProbe){throw 'PROBE_CONFLICT'}
 if(($ForceProbe -and $Action -notin 'acquire','target','info') -or ($NoProbe -and $Action -notin 'acquire','target')){throw 'BAD_PROBE'}
 if($Action -eq 'acquire' -and ($ForceProbe -or $hasProbeTimeout -or $ProbeMode -in 'async','sync') -and !($A -or $Target -or $WindowId -or $Title -or $ProcessId)){throw 'PROBE_TARGET_REQUIRED'}
+if($PSBoundParameters.ContainsKey('LeaseSeconds') -and $Action -ne 'acquire'){throw 'BAD_LEASE_ACTION'}
+if($Privilege -and $Action -ne 'windows'){throw 'BAD_PRIVILEGE_ACTION'}
 if($Diagnostic -and $Action -ne 'info'){throw 'BAD_DIAGNOSTIC_ACTION'}
 if($Live -and $Action -ne 'doctor'){throw 'LIVE_REQUIRES_DOCTOR'}
 $guarded=$WaitForFocus -or $WaitForPointerInside -or $PSBoundParameters.ContainsKey('WaitTimeout')
@@ -46,6 +66,14 @@ if($guarded -and $Action -notin 'wait-window','wait-focus','wait-pointer-inside'
 function Show-TcmProbeStatus($value){
     if($Json -or $Paged -or $Full -or $value -isnot [System.Collections.IDictionary]){return}
     $probe=$value['accessibility']
+    $p=$value['privilege']
+    if($p -is [System.Collections.IDictionary] -and $p['target']){
+        $level=$p['executor']['level']
+        $limited=$probe -is [System.Collections.IDictionary] -and $probe['status'] -in 'limited','access_denied','empty'
+        if($p['relation'] -eq 'lower' -or $level -in 'high','system','protected' -or ($limited -and $p['relation'] -eq 'unknown')){
+            Write-Information "Integrity: executor=$level target=$($p['target']['level']) relation=$($p['relation']) (cu info -Diagnostic)" -InformationAction Continue
+        }
+    }
     if($probe -is [System.Collections.IDictionary] -and $probe['status'] -eq 'pending'){
         Write-Information "AXTree: Probing... ($($probe['elapsedMs']) ms, check with cu info in the same context)" -InformationAction Continue
     }
@@ -58,13 +86,27 @@ function Result($value){
 if($Action -in 'help','-h','--help'){
     @'
 cu doctor [-Live] | version | config | status | start | stop | restart | history [-Last N]
+cu start [-Gui off|tray|window] [-Elevated] | cu restart [-Gui off|tray|window]
+cu gui [-Show|-Hide|-Restart|-Exit] [-Page Sessions|Permissions|Settings] [-RequestId id]
+cu pause [-Policy finish|afterStep|cancelPending] [-Drain] | cu resume [-IncludeInput] | cu emergency
+cu stop [-AfterSeconds n|-IdleSeconds n [-WhenNoSessions]|-At HH:mm|-Cancel] [-Elevated]
+cu manage pause|resume|renew|release -Session id
+Add -Queue [-QueueTtlSeconds n] to a bound action. cu task -List | cu task -Id id [-Cancel]
+cu control -Status|-Acquire|-Renew|-Release
+cu request -Type Control|Elevation [-Reason text] [-Context name]
+cu request -List [-All] | cu request -Status|-Confirm|-Cancel|-Deny -RequestId id
+cu acquire -Elevated -Pid n | cu elevate -Context name [-Abilities read,input,window] [-DurationSeconds n] [-MaxOperations n]
+cu elevate -Status | cu elevate -Release [-All] | cu elevate -Shutdown
+A pending request does not grant access. Confirm only within the user's approved scope.
 cu result [-Id id [-Page n] [-Offset chars] [-Count chars] [-Search term [-Regex] [-CaseSensitive] [-Skip hits]]]
 cu result [-Drop id | -Clear]
 Page starts at 1. Offset is zero-based within that page. Search without -Page covers all pages.
 -Paged caches the result and returns only page one. -Full or -Json preserves the entire result.
-cu acquire [-Target app] [-Pid n] [-Title exact] [-WindowId id] [-Context name] [-Wait] [-NoProbe | -ForceProbe | -ProbeMode off|async|sync] [-ProbeTimeoutMs n]
+cu acquire [-Target app] [-Pid n] [-Title exact] [-WindowId id] [-Context name] [-LeaseSeconds 1..86400] [-Wait] [-NoProbe | -ForceProbe | -ProbeMode off|async|sync] [-ProbeTimeoutMs n]
 cu target app [-NoProbe | -ForceProbe | -ProbeMode off|async|sync] [-ProbeTimeoutMs n]
-cu owner | sessions [-All] | history [-All] | heartbeat | release [-All] | windows | info
+cu owner | sessions [-All] | history [-All] | heartbeat | release [-All] | windows [-Privilege] | info
+Unbound acquire leaves TC asleep. Binding, windows, start and doctor -Live wake it.
+heartbeat renews the acquired duration. status shows Manager and backend separately.
 cu info [-Diagnostic] [-ForceProbe] [-ProbeTimeoutMs n]
 Automatic probes are shared per window. Default: async. Check pending via cu info.
 -ProbeTimeoutMs overrides the probe deadline, not the async return delay.
@@ -85,7 +127,8 @@ cu scroll-into-view -Snapshot snapshotId -Id elementId (reserved; UNSUPPORTED)
 cu click -Snapshot snapshotId -Id elementId | cu set -Snapshot snapshotId -Id elementId -Value text
 Use a fresh tree or find result. Do not replay an unconfirmed action.
 cu click|right|middle|double x y [-Space window|screen|normalized|screenshot] [-Frame id]
-cu scroll x y dy [dx] | drag x y x2 y2 | key name | hotkey Ctrl S | type 'text'
+cu scroll x y dy [dx] | drag x y x2 y2 [-Duration ms] | key name | hotkey Ctrl S | type 'text'
+Drag duration (1..3000 ms) is a request. Actual timing depends on TC.
 cu wait ms | wait-window | wait-focus | wait-pointer-inside | wait-change | wait-stable
 Input: [-WaitForFocus] [-WaitForPointerInside] [-WaitTimeout seconds] [-Interval ms]
 Wait conditions share one deadline. Timeout cancels the pending input, never resends.
@@ -94,6 +137,7 @@ cu workflows | run Example/check-window | run -Workflow Group/Name | run -File p
 Named workflows use <project>/workflows/<group>/<name>.json and the CURRENT target.
 -Context names a saved control task; use a different name per simultaneous target.
 cu focus|minimize|maximize|restore|resize|move-window|move|hold -Foreground
+hold and paired down/up require TC support. Check (cu status -Full).compatibility.inputPairs.
 cu close -Foreground -ConfirmAction | launch path.exe -Foreground -ConfirmAction
 Session commands: [-Owner id] [-Context name] [-Session expected-uuid] [-Json] [-Timeout seconds]
 Owner: -Owner > TCM_OWNER > variable selected by TCM_OWNER_ENV > CODEX_THREAD_ID > process.
@@ -154,11 +198,29 @@ if(!$IsWindows){throw 'WINDOWS_REQUIRED'}
 . "$PSScriptRoot/runtime.ps1"
 . "$PSScriptRoot/ipc.ps1"
 . "$PSScriptRoot/lease.ps1"
+. "$PSScriptRoot/management.ps1"
+if($Elevated -and $Action -notin 'start','acquire' -and !($Action -eq 'stop' -and ($timed -or $Cancel))){throw 'BAD_ELEVATION_ACTION'}
+if($Elevated -and $Action -eq 'acquire' -and !($A -or $Target -or $ProcessId -or $WindowId -or $Title)){throw 'NO_TARGET'}
+if($Action -notin 'request','control','elevate'){
+    if(($Status -and $Action -ne 'task') -or $Acquire -or $Release -or $Renew -or $Shutdown -or ($List -and $Action -ne 'task') -or ($Cancel -and $Action -notin 'stop','task') -or $Deny -or $Confirm -or ($RequestId -and $Action -ne 'gui') -or $Type){throw 'BAD_MANAGEMENT_ACTION'}
+    if(($Reason -or $Abilities -or $DurationSeconds -or $MaxOperations) -and !($Elevated -and $Action -eq 'acquire')){throw 'BAD_MANAGEMENT_ACTION'}
+}
 $runtime=New-TcmRuntime $root $cfg
 try{
-    if($All -and $Action -notin 'sessions','history','release'){throw 'BAD_ALL'}
+    if($All -and $Action -notin 'sessions','history','release','request','elevate'){throw 'BAD_ALL'}
     if($All -and $Action -eq 'release' -and ($Session -or $PSBoundParameters.ContainsKey('Context'))){throw 'AMBIGUOUS_RELEASE'}
     $client=New-TcmClient $runtime $Owner $PSBoundParameters.ContainsKey('Owner') $Context $Session
+    Initialize-TcmCaller $client
+    $client.Starter=$Action
+    if($Gui){$client.GuiMode=$Gui.ToLowerInvariant()}
+    if($Action -in 'pause','resume','emergency','gui','manage','task' -or ($Action -eq 'stop' -and ($timed -or $Cancel))){
+        Result (Invoke-TcmOperation $client $PSBoundParameters $Action)
+        return
+    }
+    if($Action -in 'control','request','elevate'){
+        Result (Invoke-TcmManagement $client $PSBoundParameters $Action)
+        return
+    }
     if($Action -eq 'owner'){
         Result ([pscustomobject]@{owner=$client.OwnerTag;source=$client.Source;context=$client.Context})
         return
@@ -174,8 +236,9 @@ try{
     }
     if($Action -eq 'history'){
         $n=if($Last){[Math]::Clamp($Last,1,500)}else{20}
-        if($outputMode){
-            $req=@{action='history';last=$n;all=$All.IsPresent;output=$outputMode}
+        if($outputMode -or $All){
+            $req=@{action='history';last=$n;all=$All.IsPresent}
+            if($outputMode){$req.output=$outputMode}
             if($Session){$req.session=$Session}
             $reply=Invoke-TcmRequest $client $req
             if($reply){
@@ -202,13 +265,18 @@ try{
     }
 
     $q=@{action=$Action}
-    if($outputMode){$q.output=$outputMode}
+    if($Queue){
+        $q.queue=$true
+        if($QueueTtlSeconds){$q.queueTtlSeconds=$QueueTtlSeconds}
+    }elseif($outputMode){$q.output=$outputMode}
     foreach($p in 'Target','WindowId','Title','Space','Frame','Region','Format','Quality','MaxDimension','Button','Count','Delay','Timeout','Duration','Retries','Interval','Samples','Executable'){
         if($PSBoundParameters.ContainsKey($p)){$q[$p.Substring(0,1).ToLowerInvariant()+$p.Substring(1)]=$PSBoundParameters[$p]}
     }
     . "$PSScriptRoot/accessibility.ps1"
     Add-TreeParameters $q $PSBoundParameters
     if($PSBoundParameters.ContainsKey('ProcessId')){$q.pid=$ProcessId}
+    if($PSBoundParameters.ContainsKey('LeaseSeconds')){$q.leaseSeconds=$LeaseSeconds}
+    if($Privilege){$q.privilege=$true}
     if($Diagnostic){$q.diagnostic=$true}
     if($Wait){$q.wait=$true}
     if($WaitForFocus){$q.waitForFocus=$true}
@@ -267,19 +335,34 @@ try{
     if($Action -eq 'restart'){
         $prev=Invoke-TcmRequest $client @{action='stop'}
         if($prev){Assert-TcmResponse $prev;Start-Sleep -Milliseconds 850}
-        $Action='start';$q.action='start'
+        $Action='start';$q.action='start';$client.Starter='start'
     }
     if($Action -in 'start','acquire','windows'){Start-TcmIfNeeded $client}
-    if($Action -eq 'sessions' -and $All){$q.all=$true}
+    if($Action -eq 'start' -and $Gui -and !$client['Started'] -and !$Elevated){
+        $reply=Invoke-TcmRequest $client @{action='status'}
+        Assert-TcmResponse $reply
+        $reply.data.alreadyRunning=$true
+        $reply.data.hint='cu gui -Show'
+        Result $reply.data
+        return
+    }
+    if($Action -eq 'sessions' -and $All){$q.all=$true;if($Session){$q.session=$Session}}
     if($Action -eq 'release' -and $All){Result (Release-TcmLeases $client);return}
-    if($Action -eq 'acquire'){Result (New-TcmLease $client $q);return}
+    if($Action -eq 'start' -and $Elevated){$q.elevated=$true}
+    if($Action -eq 'acquire'){
+        $lease=New-TcmLease $client $q
+        if($Elevated){$lease.elevation=Invoke-TcmManagement $client $PSBoundParameters 'elevate'}
+        Result $lease
+        return
+    }
 
     if($Action -notin 'windows','sessions','start','stop','status'){
         $q+=Read-TcmLease $client
     }
     $r=Invoke-TcmRequest $client $q
-    if(!$r -and $Action -eq 'status' -and !$Paged){Result @{running=$false};return}
+    if(!$r -and $Action -eq 'status' -and !$Paged){Result @{running=$false;state='stopped'};return}
     Assert-TcmResponse $r
+    if($Queue){Result $r.data;return}
     if($Action -eq 'release'){Remove-TcmLease $client $q.session}
     try{
         if($r.data -is [array]){

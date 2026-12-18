@@ -69,7 +69,7 @@ test("typed input converts modifiers, special keys and duration; screenshot veri
   a.deepEqual(drag.drag, {
     from: { x: 1, y: 2 },
     to: { x: 3, y: 4 },
-    duration: { seconds: "1", nanos: 234000000 },
+    duration: "1.234s",
     button: "MOUSE_BUTTON_LEFT",
     modifiers: ["KEY_SHIFT"],
   });
@@ -78,4 +78,27 @@ test("typed input converts modifiers, special keys and duration; screenshot veri
     screenshot(async () => ({ format: "IMAGE_FORMAT_WEBP" }), w, opts, 2000),
     /UNEXPECTED_FORMAT/,
   );
+});
+test("drag emits protobuf JSON duration strings at millisecond and second boundaries", async () => {
+  const { s } = setup();
+  for (const [durationMs, expected] of [
+    [1, "0.001s"],
+    [300, "0.3s"],
+    [1000, "1s"],
+    [3000, "3s"],
+  ] as const) {
+    const result = await pointer(
+      s.target!,
+      false,
+      { x: 1, y: 1 },
+      {
+        kind: "drag",
+        to: { x: 9, y: 9 },
+        button: "LEFT",
+        modifiers: [],
+        durationMs,
+      },
+    )(async (_method, args) => args, 500);
+    a.equal(JSON.parse(JSON.stringify(result)).drag.duration, expected);
+  }
 });

@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -17,6 +17,8 @@ import {
   type AccessibilityConfig,
 } from "./accessibility.ts";
 import type { ResultConfig } from "./results.ts";
+import { validatePolicy, type Policy } from "./manager/control.ts";
+import { validateOperations, type OperationConfig } from "./manager/stop.ts";
 import { createAudit } from "./audit.ts";
 
 export const root = process.cwd(),
@@ -25,36 +27,46 @@ export const root = process.cwd(),
 export const cfg = JSON.parse(
   process.env.TCM_LAUNCH_CONFIG ??
     readFileSync(join(root, "config/default.json"), "utf8"),
-) as {
-  node: string;
-  sdk: string;
-  spacesd: string;
-  sha256: string;
-  cuaLogs: string;
-  port: number;
-  startupSeconds: number;
-  leaseSeconds: number;
-  idleSeconds: number;
-  requestSeconds: number;
-  rpcSeconds: number;
-  waitSeconds: number;
-  maxWaitSeconds: number;
-  waitPollMs: number;
-  waitStableMs: number;
-  quality: number;
-  maxDimension: number;
-  accessibility: AccessibilityConfig;
-  results: ResultConfig;
-  logging: boolean;
-  logDays: number;
-  logMiB: number;
-};
+) as Policy &
+  OperationConfig & {
+    node: string;
+    sdk: string;
+    spacesd: string;
+    sha256: string;
+    cuaLogs: string;
+    port: number;
+    startupSeconds: number;
+    leaseSeconds: number;
+    idleSeconds: number;
+    idleAction: import("./manager/lifecycle.ts").IdleAction;
+    chainSeconds: number;
+    requestSeconds: number;
+    rpcSeconds: number;
+    waitSeconds: number;
+    maxWaitSeconds: number;
+    waitPollMs: number;
+    waitStableMs: number;
+    quality: number;
+    maxDimension: number;
+    accessibility: AccessibilityConfig;
+    results: ResultConfig;
+    logging: boolean;
+    logDays: number;
+    logMiB: number;
+  };
 delete process.env.TCM_LAUNCH_CONFIG;
+validatePolicy(cfg);
+validateOperations(cfg);
 validateAccessibility(cfg.accessibility);
 int(cfg.port, 1024, 65535);
 int(cfg.startupSeconds, 2, 120);
 int(cfg.leaseSeconds, 1, 86400);
 int(cfg.idleSeconds, 1, 86400);
+int(cfg.chainSeconds, 0, 86400);
+assert(
+  ["auto", "standby", "exit", "keepAlive"].includes(cfg.idleAction),
+  "BAD_IDLE_ACTION",
+);
 int(cfg.requestSeconds, 1, 300);
 int(cfg.rpcSeconds, 1, 60);
 int(cfg.waitSeconds, 1, 300);
@@ -73,7 +85,7 @@ export function readKey(name: string) {
 
 export const { auditFiles, history, audit } = createAudit(cfg, logs);
 
-const address = "127.0.0.1:" + cfg.port;
+export type BackendOptions = { port: number; runtime: string; logs: string };
 export function verifyBinary() {
   const hash = createHash("sha256")
     .update(readFileSync(cfg.spacesd))
@@ -82,16 +94,25 @@ export function verifyBinary() {
   return hash;
 }
 
-async function available() {
-  await new Promise<void>((ok, fail) => {
+export async function available(port: number) {
+  return new Promise<number>((ok, fail) => {
     const server = createServer();
     server.once("error", () => fail(new Fault("PORT_IN_USE")));
-    server.listen(cfg.port, "127.0.0.1", () => server.close(() => ok()));
+    server.listen(port, "127.0.0.1", () => {
+      const addr = server.address();
+      assert(addr && typeof addr !== "string", "BAD_PORT");
+      server.close(() => ok(addr.port));
+    });
   });
 }
 export class Backend {
   child?: ChildProcess;
-  private client?: Rpc;
+  window?: import("./wait.ts").NativeSubmit;
+  protected client?: Rpc;
+  get pid() {
+    return this.child?.pid;
+  }
+  level?: import("./privilege.ts").ProcessLevel;
   closing = false;
   exit: () => void;
   compatibility?: Compatibility;
@@ -103,26 +124,39 @@ export class Backend {
     if (!info) return;
     return info.treeAvailable ?? undefined;
   }
-  constructor(exit: () => void) {
+  readonly options: BackendOptions;
+  protected dispose?: () => void;
+  constructor(
+    exit: () => void,
+    options: BackendOptions = { port: cfg.port, runtime, logs: cfg.cuaLogs },
+  ) {
+    this.options = options;
     this.exit = exit;
   }
   async start(startup = new Startup(cfg.startupSeconds)) {
     startup.remaining();
     verifyBinary();
-    await startup.wait("port", available);
+    const { port, runtime, logs } = this.options;
+    const address = "127.0.0.1:" + port;
+    await startup.wait("port", () => available(port));
     startup.stage = "runtime";
-    const token = readKey("spacesd.key");
+    const token = randomBytes(32).toString("hex");
     const { dir, sdkEnv, env, args } = processOptions(
       address,
-      cfg.cuaLogs,
+      logs,
       runtime,
       token,
     );
     mkdirSync(dir, { recursive: true });
-    Object.assign(process.env, sdkEnv);
-    const connect = await startup.wait("sdk", () =>
-      connector(cfg.sdk, address, token),
-    );
+    const connect = await startup.wait("sdk", async () => {
+      const open = await connector(cfg.sdk, address, token, sdkEnv.CUA_HOME);
+      if (this.closing) {
+        open.dispose();
+        throw new Fault("SPACESD_EXITED");
+      }
+      this.dispose = open.dispose;
+      return open;
+    });
     startup.stage = "spawn";
     assert(!this.closing, "SPACESD_EXITED");
     const child = (this.child = spawn(cfg.spacesd, args, {
@@ -162,7 +196,16 @@ export class Backend {
       audit({ event: "exit", exitCode, signal }, dir, "spacesd"),
     );
 
+    await this.handshake(startup, connect, child, () => failed);
+  }
+  protected async handshake(
+    startup: Startup,
+    connect: Awaited<ReturnType<typeof connector>>,
+    child: ChildProcess,
+    didFail: () => boolean,
+  ) {
     for (;;) {
+      const failed = didFail();
       await delay(Math.min(100, startup.remaining()));
       assert(!failed, "SPACESD_SPAWN_FAILED");
       assert(
@@ -209,15 +252,27 @@ export class Backend {
   }
   rpc: Rpc = async (method, args, timeout) => {
     const client = this.client;
-    assert(
-      client && !this.closing && this.child?.exitCode === null,
-      "SERVICE_DOWN",
-    );
+    if (!client || this.closing || this.child?.exitCode !== null)
+      throw new Fault("SERVICE_DOWN", {
+        rpcDispatched: false,
+        dispatched: false,
+      });
     const ms = Math.max(1, Math.min(cfg.rpcSeconds * 1000, timeout));
     return client(method, args, ms);
   };
   close() {
+    if (this.closing) return;
     this.closing = true;
+    this.client = undefined;
+    try {
+      this.dispose?.();
+    } catch {
+      /* A failed SDK cleanup must not strand the child. */
+    }
+    this.dispose = undefined;
+    this.stopChild();
+  }
+  protected stopChild() {
     if (this.child?.pid && this.child.exitCode === null && !this.child.killed)
       this.child.kill();
   }

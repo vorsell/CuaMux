@@ -70,7 +70,7 @@ cu doctor -Live -Json
 (cu status).compatibility
 ```
 
-普通 `doctor` 检查 Node 版本、SDK 文件、原生模块和后端摘要，不主动启动服务。`manager=offline` 时 `compatibility=null` 正常。`portBusy=null` 表示没有取得监听信息。`-Live` 按需启动服务并检查已加载的组件，不绑定窗口或发送输入。
+普通 `doctor` 检查 Node 版本、SDK 文件、原生模块和后端摘要，不主动启动服务。`manager=offline` 或 `standby` 时 `compatibility=null` 正常。`portBusy=null` 表示没有取得监听信息。`-Live` 按需唤醒 TC 并检查组件，不绑定窗口或发送输入。`backend.lastError` 保留最近一次后台失败信息，成功唤醒后清除。
 
 - `sdkVersion` 指磁盘版本，`compatibility.sdkVersion` 指已加载版本。`rpc.missing` 列出缺少的方法，`disabled` 列出被禁用的接口。
 - `ok` 表示清单与能力检查通过，`partial` 表示信息不全，`degraded` 表示明确有功能缺失。仍需在具体应用中验证。`background_input=false` 时后台投递被拒绝。

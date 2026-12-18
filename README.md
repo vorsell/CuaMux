@@ -19,7 +19,7 @@ TryCuaManager（TCM）让 PowerShell 脚本和 AI 助手通过一个本机 [TryC
 cu doctor
 ```
 
-0.3.0 默认异步探测控件。遇到 `pending` 时，用同一上下文的 `cu info` 查看[探测结果](docs/cn/accessibility.md#能力探测)。
+默认异步探测控件。遇到 `pending` 时，用同一上下文的 `cu info` 查看[探测结果](docs/cn/accessibility.md#能力探测)。
 
 新开终端时执行 `Import-Module ./scripts/cu.psm1`。只运行一条命令也可以用 `./cu.ps1 help`。
 
@@ -55,12 +55,14 @@ try {
 | 管理会话、输入、截图和等待 | [日常操作](docs/cn/usage.md) |
 | 定位控件、查看坐标、比较快照 | [无障碍树](docs/cn/accessibility.md) |
 | 翻页、读取局部文本、搜索历史结果 | [结果管理](docs/cn/results.md) |
+| 托盘、中英文切换、紧急停止、排队与定时关闭 | [运行管理](docs/cn/operations.md) |
+| 管理权、UAC 与指定窗口提权 | [管理权与提权](docs/cn/permissions.md) |
 | 编排 Workflow、调用 TypeScript、检查日志 | [进阶使用](docs/cn/advanced.md) |
 
 ### 当前局限
 
 - 应用决定了哪些控件可读。浏览器可能只提供工具栏和标签页。TCM 不解析网页 DOM，也不提供 OCR。
-- 最小化、权限差异和应用自身的输入处理都可能影响投递。收到回执后仍要检查实际结果。
+- 最小化、权限差异和应用自身的输入处理都可能影响投递。可用 `cu windows -Privilege` 检查权限，收到回执后仍要核对实际结果。
 - 这是个人自用项目，主要在 Windows 11 上验证。请在可控的窗口中试用，运行前检查脚本及 Workflow。
 
 ---
@@ -82,7 +84,7 @@ Tested with the `@trycua/cua` SDK **0.31.22** and the `cua-spacesd` backend **0.
 cu doctor
 ```
 
-0.3.0 probes accessibility asynchronously by default. For `pending`, check the [probe result](docs/en/accessibility.md#capability-probes) with `cu info` in the same context.
+TCM probes accessibility asynchronously by default. For `pending`, check the [probe result](docs/en/accessibility.md#capability-probes) with `cu info` in the same context.
 
 In a new shell, run `Import-Module ./scripts/cu.psm1`. For a single command, try `./cu.ps1 help`.
 
@@ -118,10 +120,12 @@ The scientific calculator returned **显示为 46** (“Display is 46”) in the
 | Manage sessions, send input, capture screenshots and wait | [Everyday use](docs/en/usage.md) |
 | Find controls, inspect bounds and compare snapshots | [Accessibility](docs/en/accessibility.md) |
 | Read pages, select a range or search a saved result | [Results](docs/en/results.md) |
+| Tray, language switch, emergency stop, queue and timers | [Runtime controls](docs/en/operations.md) |
+| Control leases, UAC and elevated sessions | [Management and elevation](docs/en/permissions.md) |
 | Run workflows, use TypeScript and inspect logs | [Advanced usage](docs/en/advanced.md) |
 
 ### Limitations
 
 - Applications decide which controls they expose. A browser may expose only its toolbar and tabs. TCM has no DOM or OCR engine.
-- Minimized windows, privilege differences and app-specific input handling can affect delivery. Check the outcome in the application.
+- Minimized windows, privilege differences and app-specific input handling can affect delivery. Use `cu windows -Privilege` to inspect integrity levels and check the outcome in the application.
 - This personal project has been tested primarily on Windows 11. Review scripts and workflows before running them on a window you control.

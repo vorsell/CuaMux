@@ -74,6 +74,10 @@ const MiB = 1024 * 1024;
 export class Accessibility {
   readonly config: AccessibilityConfig;
   private rpc: Rpc;
+  private windows = new WeakMap<Target, Win["bounds"]>();
+  locate(t: Target, w: Win) {
+    this.windows.set(t, w.bounds);
+  }
   private probes: ProbeManager;
   get backendSupported() {
     return this.probes.backendSupported;
@@ -83,9 +87,14 @@ export class Accessibility {
   }
   private cache: SnapshotCache;
   onRead?: (stats: ReadStats, probe: boolean, status: string) => void;
-  constructor(config: AccessibilityConfig, rpc: Rpc, rpcLimit?: number) {
+  constructor(
+    config: AccessibilityConfig,
+    rpc: Rpc,
+    rpcLimit?: number,
+    cache = new SnapshotCache(config),
+  ) {
     this.config = config;
-    this.cache = new SnapshotCache(config);
+    this.cache = cache;
     this.rpc = rpc;
     this.probes = new ProbeManager(
       config,
@@ -99,6 +108,7 @@ export class Accessibility {
     const started = performance.now();
     let status = "OK";
     try {
+      const bounds = this.windows.get(t);
       const { snapshot, bytes } = await getTree(
         async (...args) => {
           try {
@@ -115,7 +125,7 @@ export class Accessibility {
         },
         timing.timeoutMs,
       );
-      return { tree: indexTree(snapshot), bytes };
+      return { tree: indexTree(snapshot, bounds), bytes };
     } catch (e) {
       status = e instanceof Fault ? e.code : "ERROR";
       throw e;
@@ -190,6 +200,14 @@ export class Accessibility {
         : { kind: "click" },
     );
   }
+  requiresCapture(s: Session, q: Obj) {
+    if (q.action === "snapshot" || q.snapshotId !== undefined) return false;
+    if (q.action === "diff" || q.refresh) return true;
+    if (q.action === "element" || q.node !== undefined || Number(q.offset) > 0)
+      return false;
+    const latest = this.cache.latest(s);
+    return !latest || latest.dirty;
+  }
   private async capture(
     s: Session,
     t: Target,
@@ -210,7 +228,7 @@ export class Accessibility {
     t: Target,
     q: Obj,
     end: number,
-    view: { win: Win; current: () => Promise<Win> },
+    view: { win: Win; current: () => Promise<Win>; beforeCapture?: () => void },
   ): Promise<Obj> {
     validateTree(q, this.config.maxRegexLength);
     if (
@@ -219,7 +237,10 @@ export class Accessibility {
     )
       return this.local(s, q);
     const initial = geometry(view.win);
-    const capture = () => this.capture(s, t, end, initial, view.current);
+    const capture = () => {
+      view.beforeCapture?.();
+      return this.capture(s, t, end, initial, view.current);
+    };
     if (q.action === "diff") {
       const baseline =
         q.from === undefined

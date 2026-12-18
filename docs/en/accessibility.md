@@ -55,6 +55,10 @@ Only sessions sharing a window ID, epoch and PID share summaries. Nodes and snap
 
 `coverage` describes only the captured portion. Values are `window` for the title bar and its descendants, `content` for readable content, `interactive` for likely interactive content, `none` for an empty tree and `unknown` for insufficient evidence. Check `titleBarNodes`, `contentNodes`, `interactiveContentNodes` and `sourceTruncated` before deciding on a full read. Title-bar-only results are `limited`. Custom controls there remain searchable and actionable. An `available` summary does not guarantee access to web content. Temporary results such as `limited` or `timeout` are cached for 30 seconds.
 
+Coverage considers window geometry, control attributes and title-bar ancestry for detached caption buttons. If a lightweight probe sees only the title bar, use `cu tree` to check the full capture.
+
+Use `cu windows -Privilege` for optional integrity checks. `acquire`, `target` and `info` return `privilege`, including when binding with `-NoProbe`. The fields `manager`, `executor` and `target` identify the Manager, TC process and target. A `lower` relation means the executor has a lower integrity level than the target. If Windows denies the query, expect `unknown` and `access_denied`. Use `cu info -Diagnostic` for available integrity values, process creation times and the failure stage. An unknown result cannot establish elevation.
+
 **A forced probe revokes previous control actions on that window.** Check `invalidatedActionableSnapshots` even after a timeout. Old trees remain readable. Rebinding discards the calling session’s own trees even with `-NoProbe`.
 
 ## Read and continue

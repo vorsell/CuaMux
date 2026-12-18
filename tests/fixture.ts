@@ -9,6 +9,15 @@ export const defaults = {
   maxDimension: 800,
 };
 
+export function deferred() {
+  let resolve!: () => void, reject!: (reason: unknown) => void;
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
 export function setup(native?: NativeWindows) {
   const stats = { lists: 0 };
   const win = {

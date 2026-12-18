@@ -22,12 +22,22 @@ export type WindowState = Pick<
   Win,
   "focused" | "onScreen" | "state" | "pointerInside" | "bounds"
 >;
+export type NativeSubmit = (
+  identity: string,
+  verb: string,
+  a: number,
+  b: number,
+  deadline: number,
+) => Promise<void>;
 export type NativeWindows = {
+  foregroundPid?: () => number;
+  processLevel?: import("./privilege.ts").ProcessReader;
   // The closure is private to a bound TC target. Never trust client-supplied HWNDs.
-  bind(w: Win): NativeWindow | undefined;
+  bind(w: Win, submit?: NativeSubmit): NativeWindow | undefined;
 };
 export type NativeWindow = {
   readonly className?: string;
+  readonly identity?: string; // Local only. Never sent to clients.
   read(): WindowState;
   verify(w: Win): boolean;
   change(action: string, q: Obj, end: number): Promise<Obj>;

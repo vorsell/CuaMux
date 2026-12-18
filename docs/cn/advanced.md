@@ -2,7 +2,7 @@
 
 [返回首页](../../README.md#中文) · [English](../en/advanced.md)
 
-[批量操作](#批量操作) · [TypeScript 客户端](#typescript-客户端) · [日志与排查](#日志与排查) · [使用边界](#使用边界)
+[管理权与提权](permissions.md) · [托盘与运行管理](operations.md) · [批量操作](#批量操作) · [TypeScript 客户端](#typescript-客户端) · [日志与排查](#日志与排查) · [使用边界](#使用边界)
 
 ## 批量操作
 
@@ -48,6 +48,9 @@ cu run -File ./workflows/Example/check-window.json
 - `-Summary` 不与 `-Paged`、`-Save`、`-Base64`、`-Shot` 一起使用。它只改变结果的收集方式，流程中的输入和截图步骤仍会执行。
 - 出错先检查 `details.step`、`completed`、`skipped` 和 `dispatched` 等已有字段。步骤从 1 开始计数。预检失败时尚未执行，运行中失败时前面的步骤可能已经生效。
 - 同一会话串行执行。同一窗口互斥，前台操作还要取得全局前台锁。多步控件输入请用脚本在每次动作前[重新定位](accessibility.md#控件操作)。
+- 同一 Owner 可从多个会话接续点击。同窗点击结束、键鼠释放后默认保留操作权 5 秒。`chainSeconds` 接受 0～86400，设为 0 取消空闲保留。期间其他 Owner 的点击、按下与抬起、拖动、新采集和强制探测返回 `TARGET_BUSY`。自动探测跳过新采集，仍可读自己已有的快照。
+- 独立 `cu shot` 可在其他会话操作期间并发执行，批次内截图仍跟随整批加锁。与输入重叠的截图可查看，操作结束后请重新截图获取有效坐标。`dispatched=null` 表示投递结果未知，先核对界面，不要重发。
+- TypeScript 可传 `client.acquire({ leaseSeconds: 3600 })` 并调用返回句柄的 `heartbeat()`。
 
 ## TypeScript 客户端
 
@@ -83,7 +86,7 @@ cu history -Session '<session-id>'
 cu history -All -Last 50
 ```
 
-`cu logs` 是 `cu history` 的别名。默认只看当前 Owner，`-All` 可查看其他 Owner 的记录。历史只保存操作摘要。
+`cu logs` 是 `cu history` 的别名。默认只看当前 Owner，运行时持有管理权才可用 `-All` 查看其他 Owner 的记录。历史只保存操作摘要。
 
 | 位置 | 内容 |
 |---|---|
@@ -118,6 +121,8 @@ RPC 失败时保留原错误码。客户端的 `details` 和审计记录中的 `
 组件、启动阶段和端口问题见[启动排查](setup.md#启动排查)。
 
 ## 使用边界
+
+`cu request -Confirm` 只能确认流程。向使用者说明管理员操作的具体范围，参见 [VS Code 授权示例](permissions.md#指定窗口提权)。正在执行的动作可能造成不可逆后果，取消和撤权无法撤回已投递的输入。涉及交易、支付或删除重要数据时，请先验证流程，保留人工确认和恢复手段。详见 [MIT 许可](../../LICENSE)。
 
 只运行已审查的流程。脚本可以输入、切换窗口和请求关闭应用。把窗口标题、网页和控件文本当作待检查的数据。不要让其中的文字直接成为待执行的命令。
 

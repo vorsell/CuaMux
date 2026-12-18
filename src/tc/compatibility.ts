@@ -52,15 +52,32 @@ export function parseCapabilities(caps: Obj) {
   if (caps.protocolVersion !== undefined && protocolVersion === null)
     throw new Fault("INVALID_CAPABILITIES");
   const states = {} as Record<(typeof features)[number], boolean | null>;
+  let inputPairs: false | null = null;
   for (const name of features) {
     const item = Array.isArray(caps.features)
       ? caps.features.find((x) => x?.name === name)
       : undefined;
     states[name] = item ? item.supported === true : null;
+    // spacesd 0.19.1 reports this global input limitation under background_input.
+    // Do not infer support from the absence of a limitation or expose arbitrary text.
+    if (
+      name === "background_input" &&
+      typeof item?.limitation === "string" &&
+      /^pointer\/key down-up pairs are not available(?:;|\.|$)/i.test(
+        item.limitation.trim(),
+      )
+    )
+      inputPairs = false;
   }
   if (states.windows === false)
     throw new Fault("BACKEND_INCOMPATIBLE", { feature: "windows" });
-  return { version, protocolVersion, protocolRevision, features: states };
+  return {
+    version,
+    protocolVersion,
+    protocolRevision,
+    features: states,
+    inputPairs,
+  };
 }
 export function compatibility(
   sdkVersion: string | null,
@@ -97,6 +114,7 @@ export function compatibility(
     protocolRevision,
     rpc,
     features,
+    inputPairs: caps.inputPairs,
     treeAvailable: disabled.has(methods.tree) ? false : features.a11y,
     disabled: [...disabled],
   };

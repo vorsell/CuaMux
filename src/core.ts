@@ -47,6 +47,7 @@ export type Lease = {
   token: string;
   expires: number;
   busy: boolean;
+  ttlMs: number;
 };
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Target = { pid: number; id: string; epoch: string; app: string };
@@ -64,6 +65,7 @@ export type Session = Scope & {
   id: string;
   leases: Map<string, Lease>;
   target?: Target;
+  executor?: string; // Private execution generation, never accepted from the wire.
   frame?: Frame;
   quality: number;
   maxDimension: number;
@@ -78,7 +80,10 @@ export class Registry {
     this.clock = clock;
   }
   acquire(
-    defaults: Scope & Pick<Session, "target" | "quality" | "maxDimension">,
+    defaults: Scope &
+      Pick<Session, "target" | "quality" | "maxDimension"> & {
+        leaseSeconds?: number;
+      },
   ) {
     this.sweep();
     for (const existing of this.items.values()) {
@@ -88,10 +93,15 @@ export class Registry {
         "CONTEXT_IN_USE",
       );
     }
+    const ttlMs =
+      defaults.leaseSeconds === undefined
+        ? this.ttl
+        : int(defaults.leaseSeconds, 1, 86400) * 1000;
     const l = {
       id: randomUUID(),
       token: secret(),
-      expires: this.clock() + this.ttl,
+      ttlMs,
+      expires: this.clock() + ttlMs,
       busy: false,
     };
     const s: Session = {
@@ -108,6 +118,7 @@ export class Registry {
       lease: l.id,
       token: l.token,
       expires: l.expires,
+      leaseSeconds: l.ttlMs / 1000,
       target: s.target,
     };
   }
@@ -129,17 +140,18 @@ export class Registry {
         target: s.target,
         leases: s.leases.size,
         expires: [...s.leases.values()][0]?.expires,
+        leaseSeconds: [...s.leases.values()][0].ttlMs / 1000,
         busy: [...s.leases.values()].some((l) => l.busy),
       }));
   }
-  private authorized(q: Obj) {
+  authorized(q: Obj, allowBusy = false) {
     this.sweep();
     const s = this.items.get(str(q.session));
     assert(s && q.instance === this.instance, "SESSION_EXPIRED");
     assert(q.owner === s.owner && q.context === s.context, "SCOPE_MISMATCH");
     const l = s.leases.get(str(q.lease));
     assert(l && matches(l.token, q.token), "INVALID_LEASE");
-    assert(!l.busy, "SESSION_BUSY");
+    assert(allowBusy || !l.busy, "SESSION_BUSY");
     return { s, l };
   }
   private drop(s: Session, l: Lease) {
@@ -152,14 +164,18 @@ export class Registry {
     for (const { s, l } of valid) this.drop(s, l);
     return valid.map(({ s }) => s.id);
   }
-  async use<T>(q: Obj, fn: (s: Session) => Promise<T>, release = false) {
+  async use<T>(
+    q: Obj,
+    fn: (s: Session, lease: Lease) => Promise<T>,
+    release = false,
+  ) {
     const { s, l } = this.authorized(q);
     l.busy = true;
     try {
-      const result = await fn(s);
+      const result = await fn(s, l);
       if (release) {
         this.drop(s, l);
-      } else l.expires = this.clock() + this.ttl;
+      } else l.expires = this.clock() + l.ttlMs;
       return result;
     } finally {
       l.busy = false;

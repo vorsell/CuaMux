@@ -55,6 +55,10 @@ try {
 
 `coverage` 只描述采集范围。仅标题栏及其后代为 `window`，存在正文为 `content`，发现可交互的内容节点为 `interactive`，空树为 `none`，证据不足为 `unknown`。标题栏中的自定义按钮仍可搜索和操作。结合 `titleBarNodes`、`contentNodes`、`interactiveContentNodes` 和 `sourceTruncated` 判断是否需要完整读取。仅标题栏返回 `limited`，不会限制后续操作。`available` 也不保证能读取浏览器正文。暂时结果如 `timeout`、`limited` 默认缓存 30 秒。
 
+探测会结合窗口边界、控件属性和标题栏归属判断独立的系统按钮。轻量探测只看到标题栏时，仍可通过 `cu tree` 核对完整内容。
+
+用 `cu windows -Privilege` 按需查看权限。`acquire`、`target`、`info` 同时返回 `privilege`，`-NoProbe` 也能取得。字段 `manager`、`executor`、`target` 分别表示 Manager、TC 执行进程和目标。`relation=lower` 表示 TC 完整性级别低于目标。若 Windows 拒绝查询，可能得到 `unknown` 和 `access_denied`。用 `cu info -Diagnostic` 查看可用的完整性数值、进程创建时间和失败环节。权限未知时不能据此判定目标为管理员。
+
 **强制探测会撤销同窗控件的操作资格。** 查看 `invalidatedActionableSnapshots` 核对撤销数量，旧树仍可查看和对比。重新绑定 `target` 会清空本会话快照，`-NoProbe` 不改变这一行为。
 
 ## 读取与续页

@@ -8,7 +8,8 @@ export type ResultConfig = {
   maxResults: number;
   cacheMiB: number;
 };
-type Entry = Scope & {
+export type ResultScope = Scope & { delegation?: string };
+type Entry = ResultScope & {
   resultId: string;
   action: string;
   text: string;
@@ -119,8 +120,10 @@ async function search(e: Entry, q: Obj, policy: RegexOptions, end: number) {
   };
 }
 
-const same = (e: Entry, scope: Scope) =>
-  e.owner === scope.owner && e.context === scope.context;
+const same = (e: Entry, scope: ResultScope) =>
+  e.owner === scope.owner &&
+  e.context === scope.context &&
+  (!e.delegation || e.delegation === scope.delegation);
 export class Results {
   private entries = new Map<string, Entry>();
   private bytes = 0;
@@ -140,6 +143,11 @@ export class Results {
     this.entries.delete(e.resultId);
     this.bytes -= e.bytes;
   }
+  purge(scope: Scope) {
+    for (const entry of this.entries.values())
+      if (entry.owner === scope.owner && entry.context === scope.context)
+        this.remove(entry);
+  }
   sweep() {
     const before = this.clock() - this.config.cacheSeconds * 1000;
     for (const e of this.entries.values()) {
@@ -147,7 +155,7 @@ export class Results {
       this.remove(e);
     }
   }
-  save(scope: Scope, action: string, text: string, force = false) {
+  save(scope: ResultScope, action: string, text: string, force = false) {
     const { pageChars, cacheMiB, maxResults } = this.config;
     const length = lengthOf(text);
     if (!force && length <= pageChars) return;
@@ -170,6 +178,7 @@ export class Results {
     const e = {
       owner: scope.owner,
       context: scope.context,
+      delegation: scope.delegation,
       resultId,
       action,
       text,
@@ -182,7 +191,7 @@ export class Results {
     this.bytes += bytes;
     return read(e, {});
   }
-  async request(scope: Scope, q: Obj, end: number) {
+  async request(scope: ResultScope, q: Obj, end: number) {
     this.sweep();
     const own = () => [...this.entries.values()].filter((e) => same(e, scope));
     const options = [

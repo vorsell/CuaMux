@@ -53,6 +53,15 @@ function compact(action: string, data: unknown) {
         w.pid,
         w.app,
         String(w.state).replace(/^WINDOW_STATE_/, ""),
+        ...(w.privilege
+          ? [
+              "[" +
+                String(
+                  (w.privilege as { target?: Obj }).target?.level ?? "unknown",
+                ) +
+                "]",
+            ]
+          : []),
         w.title,
       ]
         .join(" ")
@@ -60,12 +69,22 @@ function compact(action: string, data: unknown) {
     })
     .join("\n");
 }
-export function present(results: Results, q: Obj, data: unknown) {
+export function present(
+  results: Results,
+  q: Obj,
+  data: unknown,
+  scope?: import("./results.ts").ResultScope,
+) {
   if (q.output === undefined) return { data };
   validateOutput(q);
   const action = String(q.action);
   const text = compact(action, data);
-  const view = results.save(readScope(q), action, text, q.output === "paged");
+  const view = results.save(
+    scope ?? readScope(q),
+    action,
+    text,
+    q.output === "paged",
+  );
   if (q.output === "paged") return { data: view };
   // Preserve pipeline objects even when the default PowerShell view shows one page.
   return { data, view: view ?? (action === "windows" ? { text } : undefined) };

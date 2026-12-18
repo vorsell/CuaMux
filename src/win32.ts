@@ -1,3 +1,4 @@
+import { processLevel } from "./win32-integrity.ts";
 import koffi from "koffi";
 import { setTimeout as delay } from "node:timers/promises";
 import { Fault, assert, int, type Obj, type Rect } from "./core.ts";
@@ -5,6 +6,7 @@ import {
   sameBounds,
   type Win,
   type NativeWindows,
+  type NativeSubmit,
   type NativeWindow,
   type WindowState,
 } from "./wait.ts";
@@ -104,7 +106,7 @@ function matches(h: number, w: Win) {
     return r && sameBounds(r, w.bounds);
   });
 }
-function bind(w: Win): NativeWindow | undefined {
+function bind(w: Win, submit?: NativeSubmit): NativeWindow | undefined {
   const candidates: number[] = [];
   if (!w.pid || w.pid === process.pid) return;
   if (
@@ -119,7 +121,14 @@ function bind(w: Win): NativeWindow | undefined {
     tid = thread(h, w.pid),
     cls = title(h, true);
   if (!tid || !cls) return;
-  const alive = () => thread(h, w.pid) === tid && title(h, true) === cls;
+  const created = processLevel(w.pid).created;
+  const identity = created
+    ? JSON.stringify([String(h), w.pid, created, tid, cls])
+    : undefined;
+  const alive = () =>
+    thread(h, w.pid) === tid &&
+    title(h, true) === cls &&
+    (!created || processLevel(w.pid).created === created);
   let extended = false;
   function verify(fresh: Win) {
     return physical(() => {
@@ -154,6 +163,8 @@ function bind(w: Win): NativeWindow | undefined {
     const wasMinimized = !!minimized(h);
     let done: (b: Rect) => boolean;
     let send: () => number;
+    let a = 0,
+      b = 0;
     if (action === "close") {
       assert(q.confirm === true, "CONFIRM_REQUIRED");
       send = () => post(h, 0x10, 0, 0); // WM_CLOSE
@@ -164,11 +175,15 @@ function bind(w: Win): NativeWindow | undefined {
       if (action === "resize") {
         const width = int(q.width, 1, 16384),
           height = int(q.height, 1, 16384);
+        a = width;
+        b = height;
         send = () => position(h, 0, 0, 0, width, height, flags | 2);
         done = (b) => b.width === width && b.height === height;
       } else {
         const x = int(q.x, -32000, 32000),
           y = int(q.y, -32000, 32000);
+        a = x;
+        b = y;
         send = () => position(h, 0, x, y, 0, 0, flags | 1);
         done = (b) => b.x === x && b.y === y;
       }
@@ -192,6 +207,7 @@ function bind(w: Win): NativeWindow | undefined {
       physical(() => {
         assert(alive(), "TARGET_GONE");
         assert(Date.now() < end, "TIMEOUT");
+        if (submit) return;
         clearError(0);
         if (!send()) {
           const error = lastError();
@@ -201,6 +217,10 @@ function bind(w: Win): NativeWindow | undefined {
           );
         }
       });
+      if (submit) {
+        assert(identity, "WINDOW_IDENTITY_UNKNOWN");
+        await submit(identity, action, a, b, end);
+      }
       const sent = { ...details, dispatched: true };
       const until = Math.min(end, Date.now() + 3000);
       let observed: Rect | undefined;
@@ -222,6 +242,16 @@ function bind(w: Win): NativeWindow | undefined {
       }
     }
   }
-  return verify(w) ? { className: cls, verify, read, change } : undefined;
+  return verify(w)
+    ? { className: cls, identity, verify, read, change }
+    : undefined;
 }
-export const win32: NativeWindows = { bind: (w) => physical(() => bind(w)) };
+export const win32: NativeWindows = {
+  foregroundPid() {
+    const pid = [0];
+    identity(foreground(), pid);
+    return pid[0]!;
+  },
+  processLevel,
+  bind: (w, submit) => physical(() => bind(w, submit)),
+};

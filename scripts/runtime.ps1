@@ -29,7 +29,7 @@ function Protect-TcmRuntime([string]$runtime){
     foreach($rule in (Get-Acl -LiteralPath $runtime).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
         if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $me.Value){throw 'UNSAFE_RUNTIME_ACL'}
     }
-    foreach($name in 'ipc.key','spacesd.key'){
+    foreach($name in 'ipc.key'){
         $p=Join-Path $runtime $name
         if(!(Test-Path -LiteralPath $p)){
             $fs=[IO.File]::Open($p,'CreateNew','Write','None')
@@ -85,7 +85,14 @@ function Start-TcmIfNeeded($client){
             try{$state=Invoke-TcmRequest $client @{action='status'} $ms $deadline}
             catch [TimeoutException]{break}
             if($state){
-                if($state.ok){return}
+                if($state.ok){
+                    if($proc -and $client.Contains('AgentPath')){
+                        $hello=Invoke-TcmRequest $client @{action='hello';claim=$claim;starter=$client['Starter'];gui=$client['GuiMode']}
+                        Assert-TcmResponse $hello
+                        $client.Started=$true
+                    }
+                    return
+                }
                 if($state.error -ne 'STARTING'){Assert-TcmResponse $state}
                 if($state.Contains('details')){$last=$state.details}
             }elseif($i -eq 0){
@@ -98,6 +105,16 @@ function Start-TcmIfNeeded($client){
                     $start.WindowStyle='Hidden'
                     $start.ArgumentList.Add('src/server.ts')
                     $start.ArgumentList.Add("$deadline")
+                    # These settings belong to this SDK host, not the calling shell.
+                    foreach($key in @($start.Environment.Keys)){if($key -like 'CUA_*'){$null=$start.Environment.Remove($key)}}
+                    $start.Environment['CUA_HOME']=Join-Path $cfg.cuaLogs 'sdk'
+                    $start.Environment['CUA_TELEMETRY']='0'
+                    $start.Environment['DO_NOT_TRACK']='1'
+                    $start.Environment['NO_PROXY']='127.0.0.1,localhost'
+                    if($client.Contains('AgentPath')){
+                        $claim=New-TcmRandomHex
+                        $start.Environment['TCM_BOOT_CLAIM']=$claim
+                    }else{$null=$start.Environment.Remove('TCM_BOOT_CLAIM')}
                     $start.Environment['TCM_LAUNCH_CONFIG']=ConvertTo-Json -InputObject $cfg -Depth 12 -Compress
                     $proc=[Diagnostics.Process]::Start($start)
                 }catch{

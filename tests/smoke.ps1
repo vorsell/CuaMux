@@ -17,10 +17,10 @@ try {
     $exe=(Get-Process -Id $PID).Path
     $renew=& $exe -NoProfile -File "$PSScriptRoot/../scripts/cu.ps1" heartbeat -Session $created.session -Owner $ctx -Context $ctx -Json | ConvertFrom-Json
     if($LASTEXITCODE -or $renew.session -ne $created.session){throw 'RENEW_FAILED'}
-    try {cu stop;throw 'STOP_ALLOWED'} catch {if($_ -notmatch 'SERVICE_BUSY'){throw}}
+    try {cu stop -Owner $ctx;throw 'STOP_ALLOWED'} catch {if($_ -notmatch 'SERVICE_BUSY'){throw}}
     [pscustomobject]@{Reconnected=$true;BatchCount=$rows.Count;Instance=$status.instance;WindowState=$first.state}
 } finally {
     $null=cu release -Owner $ctx -Context $ctx -Session $created.session
     $after=cu status -Json | ConvertFrom-Json
-    if($after.instance -eq $created.instance -and !$after.pinned -and !$after.leases){cu stop -Json}
+    if($after.instance -eq $created.instance -and !$after.pinned -and !$after.leases){cu stop -Owner $ctx -Json}
 }

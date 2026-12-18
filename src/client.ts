@@ -1,4 +1,4 @@
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ type CallerOptions = { owner?: string; context?: string };
 // The PowerShell launcher provisions per-user keys and starts the broker.
 // No spacesd token is passed to an SDK caller.
 export class ManagerClient {
+  #actor = randomBytes(32).toString("hex");
+  #control?: string;
   #key: string;
   #owner: string;
   #context: string;
@@ -40,13 +42,31 @@ export class ManagerClient {
     const mac = (v: string) =>
       createHmac("sha256", this.#key).update(v).digest("hex");
     const owner = ownerDigest(this.#key, this.#owner);
+    const peerPipe = [
+      "control",
+      "request",
+      "elevate",
+      "acquire",
+      "start",
+    ].includes(String(q.action))
+      ? randomBytes(32).toString("hex")
+      : undefined;
     const raw = JSON.stringify({
       ...q,
+      peerPipe,
+      actor: this.#actor,
+      controlProof: this.#control,
       owner,
       context: q.context ?? this.#context,
     });
     assert(raw.length < 524000, "REQUEST_TOO_LARGE");
     const nonce = randomBytes(32).toString("hex");
+    const proof = peerPipe ? createServer((socket) => socket.end()) : undefined;
+    if (proof)
+      await new Promise<void>((ok, fail) => {
+        proof.once("error", fail);
+        proof.listen("\\\\.\\pipe\\tcm-proof-" + peerPipe, ok);
+      });
     const socket = connect("\\\\.\\pipe\\tcm-" + mac("pipe").slice(0, 32));
     socket.setEncoding("utf8");
     socket.setTimeout(320000, () => socket.destroy(new Fault("IPC_TIMEOUT")));
@@ -71,6 +91,7 @@ export class ManagerClient {
         }
         const reply = obj(JSON.parse(buf));
         if (!reply.ok) throw new Fault(String(reply.error), reply.details);
+        if (reply.capability) this.#control = str(reply.capability, 64);
         return reply.data;
       }
       throw new Fault("CONNECTION_LOST_OUTCOME_UNKNOWN");
@@ -90,7 +111,45 @@ export class ManagerClient {
       throw error;
     } finally {
       socket.destroy();
+      proof?.close();
     }
+  }
+  pause(options: Obj = {}) {
+    return this.request({ ...options, action: "pause" });
+  }
+  resume(includeInput = false) {
+    return this.request({ action: "resume", includeInput });
+  }
+  emergency() {
+    return this.request({ action: "emergency" });
+  }
+  schedule(options: Obj) {
+    return this.request({ ...options, action: "schedule" });
+  }
+  gui(op: "show" | "hide" | "restart" | "exit" = "show", options: Obj = {}) {
+    return this.request({ ...options, action: "gui", op });
+  }
+  task(taskId?: string, cancel = false) {
+    return this.request({
+      action: "task",
+      taskId,
+      op: !taskId ? "list" : cancel ? "cancel" : "status",
+    });
+  }
+  manage(session: string, op: "pause" | "resume" | "renew" | "release") {
+    return this.request({ action: "manage", session, op });
+  }
+  control(
+    op: "status" | "renew" | "release" | "acquire" = "status",
+    options: Obj = {},
+  ) {
+    return this.request({ ...options, action: "control", op });
+  }
+  authorization(
+    op: "create" | "list" | "confirm" | "status" | "deny" | "cancel",
+    options: Obj = {},
+  ) {
+    return this.request({ ...options, action: "request", op });
   }
   async releaseAll() {
     const current = new Map(this.#leases);
@@ -107,9 +166,16 @@ export class ManagerClient {
   async acquire(options: Obj = {}) {
     assert(options.owner === undefined, "SET_OWNER_ON_CLIENT");
     const context = options.context ?? this.#context;
-    const { session, lease, instance, token, accessibility } = obj(
-      await this.request({ ...options, action: "acquire" }),
-    );
+    const {
+      session,
+      lease,
+      instance,
+      token,
+      accessibility,
+      privilege,
+      leaseSeconds,
+      expires,
+    } = obj(await this.request({ ...options, action: "acquire" }));
     const credentials = { session, lease, instance, token, context };
     const id = str(session);
     this.#leases.set(id, credentials);
@@ -123,6 +189,12 @@ export class ManagerClient {
       session,
       context,
       accessibility,
+      privilege,
+      leaseSeconds,
+      expires,
+      heartbeat: () => run("heartbeat"),
+      elevate: (args: Obj = {}) => run("elevate", args),
+      releaseElevation: () => run("elevate", { op: "release" }),
       run,
       tree: (args: Obj = {}) => run("tree", args),
       find: (args: Obj = {}) => run("find", args),

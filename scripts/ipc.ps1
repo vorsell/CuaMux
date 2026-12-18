@@ -22,6 +22,7 @@ function Invoke-TcmRequest($client,$request,[int]$ms=350,[long]$deadline=0){
     $name='tcm-'+(Get-TcmMac $runtime 'pipe').Substring(0,32)
     $request.owner=$client.OwnerKey
     $request.context=$client.Context
+    $proof=$null
     $pipe=[IO.Pipes.NamedPipeClientStream]::new('.',$name,[IO.Pipes.PipeDirection]::InOut,[IO.Pipes.PipeOptions]::Asynchronous,[Security.Principal.TokenImpersonationLevel]::Identification)
     try{
         try{$pipe.Connect($ms)}catch [TimeoutException]{return $null}catch{
@@ -42,12 +43,16 @@ function Invoke-TcmRequest($client,$request,[int]$ms=350,[long]$deadline=0){
         if(!$line -or $line.Length -ne 128){throw 'BAD_IPC_CHALLENGE'}
         $challenge=$line.Substring(0,64)
         if($line.Substring(64) -cne (Get-TcmMac $runtime ('server:'+$nonce+$challenge))){throw 'UNTRUSTED_SERVER'}
+        if($client.Contains('AgentPath')){$proof=Add-TcmProof $client $request}
         $raw=ConvertTo-Json -InputObject $request -Compress -Depth 24
         if($raw.Length -gt 524000){throw 'REQUEST_TOO_LARGE'}
         $w.WriteLine((Get-TcmMac $runtime ('request:'+$challenge+$raw))+$raw)
         $pipeSeconds=[Math]::Max([int]$cfg.requestSeconds,[int]$cfg.maxWaitSeconds)+15
+        if($request.action -in 'control','request','elevate','start'){$pipeSeconds=[Math]::Max($pipeSeconds,[int]$cfg.requests.timeoutSeconds+20)}
         $line=$r.ReadLineAsync().WaitAsync((Get-TcmReadBudget $deadline $pipeSeconds)).GetAwaiter().GetResult()
         if(!$line){throw 'CONNECTION_LOST_OUTCOME_UNKNOWN'}
-        return ($line | ConvertFrom-Json -AsHashtable -Depth 35)
-    }finally{$pipe.Dispose()}
+        $reply=$line | ConvertFrom-Json -AsHashtable -Depth 35
+        if($client.Contains('AgentPath')){Save-TcmCapability $client $reply}
+        return $reply
+    }finally{if($proof){$proof.Dispose()};$pipe.Dispose()}
 }
