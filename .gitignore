@@ -1,11 +1,21 @@
-node_modules/
-dist/
-logs/
-screenshots/
-.runtime/
-*.tsbuildinfo
-*.local.json
-!config/example.local.json
-/tools/
+# Local maintenance only
 /AGENTS.md
-/docs/todo/
+/Docs/Todo/
+
+# Build output and editor state
+/Results/
+[Bb]in/
+[Oo]bj/
+TestResults/
+.vs/
+.idea/
+*.suo
+*.user
+*.rsuser
+
+# Workstation configuration and runtime data
+*.local.json
+/.runtime/
+/Logs/
+/Screenshots/
+/Tools/

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Source/CuaMux.Contracts/CuaMux.Contracts.csproj" />
+    <ProjectReference Include="../../Source/CuaMux.Transport/CuaMux.Transport.csproj" />
+    <ProjectReference Include="../CuaMux.MockExecutor/CuaMux.MockExecutor.csproj" />
+    <None Include="../../Protocol/Examples/*.json" Link="Examples/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

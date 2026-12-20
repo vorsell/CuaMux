@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0", "id": "4", "method": "execute",
+  "params": {
+    "scope": { "instanceId": "manager", "generation": "broker" },
+    "stopEpoch": 0, "target": { "windowId": "opaque-window", "generation": "broker" },
+    "steps": [{
+      "action": "authorize", "grant": "approved-id",
+      "permit": {
+        "actor": "caller", "session": "binding",
+        "match": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "abilities": ["read"], "operations": 10, "seconds": 300
+      }
+    }],
+    "remainingMs": 4000, "expiresAtMs": 10000000
+  }
+}

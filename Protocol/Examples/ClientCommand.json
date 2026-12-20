@@ -1,0 +1,6 @@
+{
+  "jsonrpc": "2.0",
+  "id": "q2",
+  "method": "client.command",
+  "params": { "action": "acquire", "target": "Editor", "leaseSeconds": 120 }
+}

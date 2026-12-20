@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": "3",
+  "method": "execute",
+  "params": {
+    "scope": { "instanceId": "manager", "generation": "worker" },
+    "stopEpoch": 0,
+    "target": { "windowId": "bound-window", "generation": "worker" },
+    "steps": [{
+      "action": "desktop",
+      "operation": { "action": "click", "snapshot": "tree-id", "element": "node-id" }
+    }],
+    "remainingMs": 2000,
+    "expiresAtMs": 10000000
+  }
+}

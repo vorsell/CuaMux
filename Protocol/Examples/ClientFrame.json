@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": "q3",
+  "method": "client.command",
+  "params": {
+    "action": "run",
+    "steps": [{ "action": "click", "frame": "frame-id", "x": 42, "y": 28 }]
+  }
+}

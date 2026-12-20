@@ -1,0 +1,7 @@
+{
+  "scope": { "instanceId": "manager-1", "generation": "broker-2" },
+  "ready": true,
+  "press": { "tick": 5000, "foregroundPid": 42 },
+  "foregroundPid": 0,
+  "foreground": "unknown"
+}

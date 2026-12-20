@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Source/CuaMux.Driver/CuaMux.Driver.csproj" />
+    <ProjectReference Include="../../Source/CuaMux.Manager/CuaMux.Manager.csproj" />
+  </ItemGroup>
+</Project>

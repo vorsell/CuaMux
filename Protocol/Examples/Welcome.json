@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": "h1",
+  "result": {
+    "channel": "executor",
+    "version": {
+      "major": 1,
+      "minor": 0
+    },
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    },
+    "privilege": "standard",
+    "capabilities": {
+      "backgroundClick": "supported",
+      "setValue": "permissionRequired",
+      "capture": "supported",
+      "listenHotkey": "unknown",
+      "consumeHotkey": "unsupported"
+    }
+  }
+}

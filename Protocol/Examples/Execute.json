@@ -1,0 +1,29 @@
+{
+  "jsonrpc": "2.0",
+  "id": "1",
+  "method": "execute",
+  "params": {
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    },
+    "stopEpoch": 0,
+    "target": {
+      "windowId": "window",
+      "generation": "worker-2",
+      "snapshotId": "snap",
+      "elementId": "button"
+    },
+    "steps": [
+      {
+        "action": "click"
+      },
+      {
+        "action": "wait",
+        "delayMs": 500
+      }
+    ],
+    "remainingMs": 2800,
+    "expiresAtMs": 2400000
+  }
+}

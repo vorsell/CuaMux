@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "c2",
+  "method": "control",
+  "params": {
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    },
+    "stopEpoch": 1,
+    "action": "stop"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": "click-1",
+  "method": "input.click",
+  "params": {
+    "sessionId": "session-1",
+    "snapshotId": "snap",
+    "elementId": "button",
+    "timeoutMs": 3000
+  }
+}

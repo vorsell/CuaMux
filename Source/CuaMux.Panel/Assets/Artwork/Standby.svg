@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>CuaMux · 待机</title>
+  <rect id="tile" x="0.5" y="0.5" width="31" height="31" rx="8.78" fill="#3D5068"/>
+  <g id="symbol" transform="translate(16 16) scale(1.0563) translate(-16 -16)" fill="#FFFFFF" stroke="#FFFFFF">
+    <path d="M21.3 8.8A9.2 9.2 0 1 0 12.35 24.8" fill="none" stroke-width="4.35" stroke-linecap="round"/>
+    <path stroke="none" d="M14.1 12.6Q13.55 11.1 15.1 11.6L27.05 15.7Q28.45 16.1 26.85 16.75L21.19 18.85Q20.81 18.99 20.67 19.37L18.6 25.0Q18.0 26.45 17.6 25.05Z"/>
+  </g>
+</svg>

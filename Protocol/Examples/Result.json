@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "id": "1",
+  "result": {
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    },
+    "stopEpoch": 0,
+    "steps": [
+      {
+        "index": 0,
+        "status": "completed",
+        "dispatch": "sent",
+        "cleanup": "notRequired"
+      },
+      {
+        "index": 1,
+        "status": "cancelled",
+        "dispatch": "notSent",
+        "cleanup": "notRequired",
+        "error": "cancelled"
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Assets/Icons/Idle.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CuaMux.Transport/CuaMux.Transport.csproj" />
+    <EmbeddedResource Include="Strings.json" LogicalName="Strings.json" />
+    <EmbeddedResource Include="Assets/Icons/*.ico" LogicalName="Icons.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="CuaMux.PanelTests" />
+  </ItemGroup>
+</Project>

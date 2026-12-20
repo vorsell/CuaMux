@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <g id="badge" transform="translate(31.79 31.91) scale(0.964) translate(-32 -32)">
+    <g stroke="#132137" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="#FFFCF1" d="M23.8 29a2.1 2.1 0 0 0 4.2 0Z"/>
+    <path fill="#FFFFFF" d="M24.45 20.8a1.45 1.45 0 0 1 2.9 0c1.69.57 2.55 1.85 2.55 3.9v.87l1.18 2.14q.8 1.33-.7 1.33h-8.96q-1.5 0-.7-1.33l1.18-2.14v-.87c0-2.05.86-3.33 2.55-3.9Z"/>
+  </g>
+  </g>
+</svg>

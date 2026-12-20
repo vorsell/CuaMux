@@ -1,5 +1,0 @@
-[
-  { "action": "info" },
-  { "action": "wait", "ms": 30 },
-  { "action": "info", "when": { "focused": true }, "retries": 1 }
-]

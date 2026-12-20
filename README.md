@@ -1,131 +1,59 @@
-# TryCuaManager
+# CuaMux
 
-[中文](#中文) · [English](#english) · [TryCua](https://github.com/trycua/cua) · [MIT](LICENSE)
+[中文](#中文) · [English](#english)
 
 ## 中文
 
-TryCuaManager（TCM）让 PowerShell 脚本和 AI 助手通过一个本机 [TryCua](https://github.com/trycua/cua) 服务操作 Windows 窗口。
+**0.5 开发中 · Windows x64**　CuaMux 让多个 AI 助手和脚本共用一台电脑。它协调同一窗口上的操作顺序，按会话管理权限，允许用户从面板或用快捷键紧急停止。项目从 TryCuaManager 迁移到 C#，旧版保留在 `v0.4.0` 标签。
 
-我用它在多个对话间分别管理窗口。绑定一次后，可以按名称查找控件、后台点击、截图或运行一组操作。遇到很长的结果，可以只读一页、搜索缓存或比较两次界面变化，减少传给模型的内容。
+### 从源码开始
 
-### 快速开始
-
-需要 Windows x64、PowerShell 7.2+ 和 Node.js 24.12+（含 npm）。在项目根目录运行。首次安装会下载缺少的依赖。
-
-实测 TryCua 组合为 SDK `@trycua/cua` **0.31.22** 和后端 `cua-spacesd` **0.19.1**。用 `cu doctor -Live` 检查本机兼容性。
+安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell 7。在 Windows 上退出正在运行的 CuaMux 实例，再用普通权限的 PowerShell 7 从仓库根目录运行离线检查。脚本会构建 Release 并执行测试。
 
 ```powershell
-./scripts/setup.ps1
-cu doctor
+./Scripts/Test-Offline.ps1
 ```
 
-默认异步探测控件。遇到 `pending` 时，用同一上下文的 `cu info` 查看[探测结果](docs/cn/accessibility.md#能力探测)。
+构建输出位于 `Results/bin/`。默认使用模拟窗口，无需 Node.js 或桌面 Driver。先试[离线示例](Protocol/Examples/README.md#客户端离线示例)。要访问真实窗口，请按 [Windows Driver 指南](Docs/Driver.md#中文)下载、配置并验证 DLL。
 
-新开终端时执行 `Import-Module ./scripts/cu.psm1`。只运行一条命令也可以用 `./cu.ps1 help`。
+[窗口与控件](Protocol/Examples/README.md#普通执行端) · [面板与托盘](Protocol/Examples/README.md#面板与托盘) · [管理员代理](Protocol/Examples/README.md#管理员代理) · [紧急停止](Protocol/Examples/README.md#紧急停止)
 
-本机 Codex 实测需要能运行 PowerShell 并访问 Manager 的命名管道，沙箱拦截时需授权相关命令在沙箱外运行。
+真实操作可能改变应用数据。建议先用空白测试窗口。全局急停默认关闭，启用后默认组合为 `Ctrl+F10`。急停能阻止后续操作，已交给应用的输入仍可能生效。
 
-### 用计算器验证后台输入
+### 未来方向
 
-打开一个新的中文 Windows 计算器，确保只有一个同名窗口，显示为零且没有待处理的运算。保持窗口未最小化。在同一个 PowerShell 中运行以下示例，它会实际按下 `12 + 34 =`。
+以下方向尚未排期。
 
-```powershell
-$s = cu acquire -Title '计算器' -NoProbe -ErrorAction Stop
-try {
-    $zero = cu find -Refresh -Role static_text -Name '显示为 0' -Exact
-    if ($zero.matches -ne 1) { throw 'Expected a new calculation at zero' }
-    foreach ($key in '一','二','加','三','四','等于') {
-        $hit = cu find -Refresh -Role button -Name $key -Exact
-        if ($hit.matches -ne 1) { throw "Check button label: $key" }
-        $null = cu click -Snapshot $hit.snapshotId -Id $hit.nodes[0].id -ErrorAction Stop
-    }
-    (cu find -Refresh -Role static_text -Name '显示为').nodes.name
-} finally {
-    cu release -Session $s.session | Out-Null
-}
-```
-
-本机科学计算器实测读回 **显示为 46**。每次点击后都重新定位下一个按钮。若控件名称不同，用 [控件指南](docs/cn/accessibility.md#识别控件) 查本机标签。
-
-### 使用文档
-
-| 你想做什么 | 从这里开始 |
-|---|---|
-| 安装或更换依赖，排查启动失败 | [安装与配置](docs/cn/setup.md) |
-| 管理会话、输入、截图和等待 | [日常操作](docs/cn/usage.md) |
-| 定位控件、查看坐标、比较快照 | [无障碍树](docs/cn/accessibility.md) |
-| 翻页、读取局部文本、搜索历史结果 | [结果管理](docs/cn/results.md) |
-| 托盘、中英文切换、紧急停止、排队与定时关闭 | [运行管理](docs/cn/operations.md) |
-| 管理权、UAC 与指定窗口提权 | [管理权与提权](docs/cn/permissions.md) |
-| 编排 Workflow、调用 TypeScript、检查日志 | [进阶使用](docs/cn/advanced.md) |
-
-### 当前局限
-
-- 应用决定了哪些控件可读。浏览器可能只提供工具栏和标签页。TCM 不解析网页 DOM，也不提供 OCR。
-- 最小化、权限差异和应用自身的输入处理都可能影响投递。可用 `cu windows -Privilege` 检查权限，收到回执后仍要核对实际结果。
-- 这是个人自用项目，主要在 Windows 11 上验证。请在可控的窗口中试用，运行前检查脚本及 Workflow。
-
----
+- **更多操作系统**　先验证 Linux 和 macOS 的窗口、辅助功能和输入能力，再评估跨平台面板。
+- **更多 AI 平台**　探索向 Codex、Claude Code 等平台的指定对话推送审批请求，支持断线后继续处理。
+- **审批 API**　允许受信任的外部审核方在授权范围内查询、批准或拒绝申请，保留人工接管、撤权和审计。
+- **远程会话**　探索经过身份验证的加密连接，让目标设备的用户随时撤销访问。
+- **可替换的执行端**　减少对单一 Driver 的依赖，明确报告各平台支持的操作，并提供脱敏诊断。
 
 ## English
 
-TryCuaManager (TCM) lets PowerShell scripts and AI assistants control Windows applications through a shared local [TryCua](https://github.com/trycua/cua) service.
+**0.5 in development · Windows x64**　CuaMux lets multiple AI assistants and scripts share a desktop. It coordinates operations on the same window, manages per-session permissions and lets users stop automation from a panel or with a shortcut. This C# project succeeds TryCuaManager. The previous implementation is available at `v0.4.0`.
 
-I use it to keep separate conversations attached to different windows. Bind a window once, then find controls by name, click in the background, take screenshots or run a workflow. Page through large results, search cached text or compare two observations to keep model input small.
+### Build from source
 
-### Quick start
-
-Use Windows x64, PowerShell 7.2+ and Node.js 24.12+ with npm. Run these commands from the project root. The installer downloads missing dependencies on first use.
-
-Tested with the `@trycua/cua` SDK **0.31.22** and the `cua-spacesd` backend **0.19.1**. Run `cu doctor -Live` to check local compatibility.
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and PowerShell 7 on Windows. Close running CuaMux instances, then run the following command from the repository root in a non-elevated PowerShell 7 session. It builds the Release configuration and runs the offline tests.
 
 ```powershell
-./scripts/setup.ps1
-cu doctor
+./Scripts/Test-Offline.ps1
 ```
 
-TCM probes accessibility asynchronously by default. For `pending`, check the [probe result](docs/en/accessibility.md#capability-probes) with `cu info` in the same context.
+Build outputs go to `Results/bin/`. The default executor uses synthetic windows. You can try the [offline example](Protocol/Examples/README.md#english) without Node.js or a desktop driver. For real windows, follow the [Windows driver guide](Docs/Driver.md#english) to download, configure and verify the DLL.
 
-In a new shell, run `Import-Module ./scripts/cu.psm1`. For a single command, try `./cu.ps1 help`.
+[Windows and controls](Protocol/Examples/README.md#windows-desktop-executor) · [Panel and tray](Protocol/Examples/README.md#panel-and-tray) · [Elevated broker](Protocol/Examples/README.md#elevated-broker) · [Emergency stop](Protocol/Examples/README.md#emergency-stop)
 
-In our local test, Codex needed access to PowerShell and the Manager's named pipe, which required approval to run blocked commands outside the sandbox.
+Real actions can change application data. Start with a disposable test window. The global stop shortcut is off by default and uses `Ctrl+F10` when enabled. An emergency stop blocks subsequent operations. Input already delivered to an application may still take effect.
 
-### Check background input with Calculator
+### Roadmap
 
-Open one fresh Calculator window, leave it unminimized and check that it shows zero with no pending calculation. This example presses `12 + 34 =`. It uses the Simplified Chinese labels from the tested machine. On other locales, [inspect the labels](docs/en/accessibility.md#identify-controls) and replace the title, display text and six button names first.
+These directions have no scheduled release dates.
 
-```powershell
-$s = cu acquire -Title '计算器' -NoProbe -ErrorAction Stop
-try {
-    $zero = cu find -Refresh -Role static_text -Name '显示为 0' -Exact
-    if ($zero.matches -ne 1) { throw 'Expected a new calculation at zero' }
-    foreach ($key in '一','二','加','三','四','等于') {
-        $hit = cu find -Refresh -Role button -Name $key -Exact
-        if ($hit.matches -ne 1) { throw "Check button label: $key" }
-        $null = cu click -Snapshot $hit.snapshotId -Id $hit.nodes[0].id -ErrorAction Stop
-    }
-    (cu find -Refresh -Role static_text -Name '显示为').nodes.name
-} finally {
-    cu release -Session $s.session | Out-Null
-}
-```
-
-The scientific calculator returned **显示为 46** (“Display is 46”) in the test. Each click uses a fresh lookup for the next button.
-
-### Documentation
-
-| Task | Guide |
-|---|---|
-| Install dependencies, configure paths and diagnose startup | [Setup](docs/en/setup.md) |
-| Manage sessions, send input, capture screenshots and wait | [Everyday use](docs/en/usage.md) |
-| Find controls, inspect bounds and compare snapshots | [Accessibility](docs/en/accessibility.md) |
-| Read pages, select a range or search a saved result | [Results](docs/en/results.md) |
-| Tray, language switch, emergency stop, queue and timers | [Runtime controls](docs/en/operations.md) |
-| Control leases, UAC and elevated sessions | [Management and elevation](docs/en/permissions.md) |
-| Run workflows, use TypeScript and inspect logs | [Advanced usage](docs/en/advanced.md) |
-
-### Limitations
-
-- Applications decide which controls they expose. A browser may expose only its toolbar and tabs. TCM has no DOM or OCR engine.
-- Minimized windows, privilege differences and app-specific input handling can affect delivery. Use `cu windows -Privilege` to inspect integrity levels and check the outcome in the application.
-- This personal project has been tested primarily on Windows 11. Review scripts and workflows before running them on a window you control.
+- **More operating systems** — Test windows, accessibility and input on Linux and macOS before choosing a cross-platform panel.
+- **AI integrations** — Route approval requests to specific conversations in clients such as Codex and Claude Code, with recovery after reconnecting.
+- **Approval API** — Let trusted reviewers inspect, approve or deny requests within their assigned scope. Keep user override, revocation and audit records.
+- **Remote sessions** — Explore authenticated, encrypted connections that users on the target device can revoke at any time.
+- **Interchangeable executors** — Support other drivers, report capabilities per platform and provide diagnostic reports with sensitive data removed.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>CuaMux · 暂停</title>
+  <rect id="tile" x="0.5" y="0.5" width="31" height="31" rx="8.78" fill="#FFB62E"/>
+  <g id="symbol" transform="translate(16 16) scale(0.953) translate(-16 -16)" fill="#38260B" stroke="#38260B">
+    <path stroke="none" d="M9 9Q9 7.75 10.25 7.75H12.75Q14 7.75 14 9V23Q14 24.25 12.75 24.25H10.25Q9 24.25 9 23ZM18 9Q18 7.75 19.25 7.75H21.75Q23 7.75 23 9V23Q23 24.25 21.75 24.25H19.25Q18 24.25 18 23Z"/>
+  </g>
+</svg>

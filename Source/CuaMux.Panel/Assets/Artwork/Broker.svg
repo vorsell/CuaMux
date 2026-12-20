@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <g id="badge" transform="translate(31.79 31.91) scale(0.964) translate(-32 -32)">
+    <path d="M26.1 20.45 31.15 22.65v1.72Q31.15 28.92 26.1 31.11Q21.05 28.92 21.05 24.37v-1.72Z" fill="#FFFFFF" stroke="#132137" stroke-width="1.45" stroke-linejoin="round"/>
+  <path d="M26.1 22.4v6.91Q29.55 27.6 29.55 24.47v-.55Z" fill="#132137"/>
+  </g>
+</svg>

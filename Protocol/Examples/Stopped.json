@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "c2",
+  "result": {
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    },
+    "stopEpoch": 1,
+    "state": "stopped",
+    "active": 1
+  }
+}

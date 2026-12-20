@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": "h1",
+  "method": "hello",
+  "params": {
+    "channel": "executor",
+    "version": {
+      "major": 1,
+      "minor": 0
+    },
+    "scope": {
+      "instanceId": "manager-1",
+      "generation": "worker-2"
+    }
+  }
+}

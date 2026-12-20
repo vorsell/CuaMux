@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <Flavor>$([System.String]::Copy('$(Configuration)').ToLowerInvariant())</Flavor>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../CuaMux.Manager/CuaMux.Manager.csproj" />
+    <ProjectReference Include="../CuaMux.Client/CuaMux.Client.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="../CuaMux.Executor/CuaMux.Executor.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <!-- Bind this development build to its exact sibling executables and managed dependencies. -->
+  <Target Name="PinSiblings" BeforeTargets="PrepareResourceNames" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_Sibling Include="$(ArtifactsPath)/bin/CuaMux.Client/$(Flavor)/CuaMux.*;$(ArtifactsPath)/bin/CuaMux.Executor/$(Flavor)/CuaMux.*"
+                Exclude="$(ArtifactsPath)/bin/*/$(Flavor)/*.pdb" />
+    </ItemGroup>
+    <GetFileHash Files="@(_Sibling)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_Pinned" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Siblings.txt" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="@(_Pinned->'%(FileHash) %(Filename)%(Extension)')" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)Siblings.txt" LogicalName="Siblings.txt" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
+</Project>

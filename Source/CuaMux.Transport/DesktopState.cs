@@ -1,0 +1,55 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using CuaMux.Contracts;
+using Microsoft.Win32.SafeHandles;
+
+namespace CuaMux.Transport;
+
+// A desktop change is a local process event, never a command accepted from a client.
+public static class DesktopState
+{
+    [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags,bool inherit,uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
+    [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint id);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern bool GetUserObjectInformation(
+        nint handle,int index,StringBuilder data,int length,out int needed);
+
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd,out int pid);
+    [DllImport("kernel32.dll")] private static extern SafeProcessHandle OpenProcess(int flags,bool inherit,int pid);
+    [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(SafeProcessHandle process,int access,out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token,int info,out int value,int size,out int count);
+
+    public static int ForegroundPid()
+    {
+        var h=GetForegroundWindow();
+        return h!=0 && GetWindowThreadProcessId(h,out int pid)!=0 ? pid : 0;
+    }
+
+    // Unknown cannot be used as evidence that an ordinary activation is safe.
+    public static Privilege ForegroundPrivilege()
+    {
+        var h=GetForegroundWindow();
+        if (h==0 || GetWindowThreadProcessId(h,out int pid)==0) return Privilege.Unknown;
+        using var process=OpenProcess(0x1000,false,pid);
+        if (process.IsInvalid || !OpenProcessToken(process,8,out var token)) return Privilege.Unknown;
+        using(token)
+            return GetTokenInformation(token,20,out var level,4,out _) && h==GetForegroundWindow()
+                ? level==0?Privilege.Standard:Privilege.Elevated : Privilege.Unknown;
+    }
+
+    public static bool InputAccessible()
+    {
+        nint desktop = OpenInputDesktop(0,false,1);
+        if (desktop==0) return false;
+        try
+        {
+            var current=new StringBuilder(256);
+            var active=new StringBuilder(256);
+            return GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()),2,current,512,out _) &&
+                GetUserObjectInformation(desktop,2,active,512,out _) && current.ToString()==active.ToString();
+        }
+        finally { CloseDesktop(desktop); }
+    }
+}

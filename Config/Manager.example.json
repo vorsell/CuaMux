@@ -1,0 +1,108 @@
+{
+  "gui": {
+    "startup": "off",
+    "language": "zh",
+    "theme": "system",
+    "restartLimit": 2,
+    "allowShow": true
+  },
+  "desktop": {
+    "probeMode": "async",
+    "probeWaitMs": 200,
+    "probeTimeoutMs": 8000,
+    "snapshots": 5,
+    "cacheMiB": 64,
+    "library": null
+  },
+  "leaseSeconds": 900,
+  "startupSeconds": 14,
+  "idleSeconds": 60,
+  "executorIdleSeconds": 60,
+  "logsDirectory": "Logs",
+  "screenshotsDirectory": "Screenshots",
+  "idleAction": "auto",
+  "chainSeconds": 5,
+  "management": {
+    "leaseSeconds": 0,
+    "renewOnActivity": true,
+    "takeoverIdleSeconds": 1800,
+    "exclusiveSessions": false,
+    "initialReviewer": false,
+    "allowStop": true,
+    "allowResume": true,
+    "sessionStop": false,
+    "sessionResume": false
+  },
+  "autoAssign": true,
+  "emergencyStop": {
+    "enabled": false,
+    "hotkey": "Ctrl\u002BF10",
+    "consume": true,
+    "followElevation": true,
+    "requireManualResume": true
+  },
+  "stopPolicy": "retain",
+  "queue": {
+    "maxTotal": 128,
+    "maxPerSession": 16,
+    "ttlSeconds": 60,
+    "resultSeconds": 300,
+    "resultMiB": 8
+  },
+  "results": {
+    "pageChars": 4000,
+    "maxResults": 8,
+    "cacheSeconds": 300,
+    "cacheMiB": 64
+  },
+  "sounds": {
+    "enabled": true,
+    "emergencyStop": true,
+    "resume": true,
+    "warning": true,
+    "respectQuiet": true
+  },
+  "approvalNotification": {
+    "windows": true,
+    "sound": true,
+    "reviewerDelaySeconds": 5,
+    "intervalSeconds": 10,
+    "repeatSeconds": 0,
+    "notifyWhenFocused": false,
+    "autoShow": false,
+    "autoFocus": false
+  },
+  "requests": {
+    "timeoutSeconds": 120,
+    "management": "twoStep",
+    "elevation": "dialog",
+    "reviewerWaitSeconds": 10
+  },
+  "elevation": {
+    "enabled": true,
+    "allowPrestart": true,
+    "brokerSeconds": 0,
+    "executorIdleSeconds": 60,
+    "notification": "grant",
+    "minimumNotification": "off",
+    "notifyStartup": true,
+    "grant": {
+      "defaultDurationSeconds": 300,
+      "defaultMaxOperations": 10,
+      "defaultAbilities": [
+        "read"
+      ],
+      "allowedAbilities": [
+        "read",
+        "activate"
+      ],
+      "maxSeconds": 86400,
+      "maxOperations": 100000
+    }
+  },
+  "audit": {
+    "retentionDays": 30,
+    "maxFileMiB": 16,
+    "maxTotalMiB": 256
+  }
+}

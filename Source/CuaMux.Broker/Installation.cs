@@ -1,0 +1,39 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using CuaMux.Contracts;
+
+namespace CuaMux.Broker;
+
+// Pin both siblings for the lifetime of this broker. Never resolve a program relative to PATH or cwd.
+internal sealed class Installation : IDisposable
+{
+    private readonly List<FileStream> held=[];
+    internal string Manager { get; }=Sibling("CuaMux.Client");
+    internal string Executor { get; }=Sibling("CuaMux.Executor");
+    private static string Sibling(string name)=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+        "../..",name,new DirectoryInfo(AppContext.BaseDirectory).Name,name+".exe"));
+
+    internal Installation()
+    {
+        using var manifest=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("Siblings.txt")!);
+        var pins=manifest.ReadToEnd().Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach(var image in new[]{Manager,Executor})
+            {
+                var folder=Path.GetDirectoryName(image)!;
+                var stem=Path.GetFileNameWithoutExtension(image);
+                foreach(var required in new[]{stem+".exe",stem+".dll",stem+".deps.json",stem+".runtimeconfig.json",
+                    "CuaMux.Contracts.dll","CuaMux.Transport.dll",image==Manager?"CuaMux.Manager.dll":"CuaMux.Driver.dll"})
+                {
+                    var input=File.Open(Path.Combine(folder,required),FileMode.Open,FileAccess.Read,FileShare.Read);
+                    held.Add(input);
+                    Protocol.Require(pins.Contains(Convert.ToHexString(SHA256.HashData(input))+" "+required),"BUILD_MISMATCH");
+                }
+            }
+        }
+        catch { Dispose(); throw; }
+    }
+    public void Dispose() { foreach(var item in held) item.Dispose(); }
+}

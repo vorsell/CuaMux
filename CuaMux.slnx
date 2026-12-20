@@ -1,0 +1,27 @@
+<Solution>
+  <Folder Name="/Source/">
+    <Project Path="Source/CuaMux.Broker/CuaMux.Broker.csproj" />
+    <Project Path="Source/CuaMux.Executor/CuaMux.Executor.csproj" />
+    <Project Path="Source/CuaMux.Driver/CuaMux.Driver.csproj" />
+    <Project Path="Source/CuaMux.Contracts/CuaMux.Contracts.csproj" />
+    <Project Path="Source/CuaMux.Transport/CuaMux.Transport.csproj" />
+    <Project Path="Source/CuaMux.Manager/CuaMux.Manager.csproj" />
+    <Project Path="Source/CuaMux.Client/CuaMux.Client.csproj" />
+    <Project Path="Source/CuaMux.Panel/CuaMux.Panel.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/CuaMux.ExecutorTests/CuaMux.ExecutorTests.csproj" />
+    <Project Path="Tests/CuaMux.MockExecutor/CuaMux.MockExecutor.csproj" />
+    <Project Path="Tests/CuaMux.ManagerTests/CuaMux.ManagerTests.csproj" />
+    <Project Path="Tests/CuaMux.PanelTests/CuaMux.PanelTests.csproj" />
+    <Project Path="Tests/CuaMux.ProtocolTests/CuaMux.ProtocolTests.csproj" />
+  </Folder>
+  <Folder Name="/Protocol/Examples/">
+    <File Path="Protocol/Examples/README.md" />
+  </Folder>
+  <Folder Name="/ProjectFiles/">
+    <File Path="Directory.Build.props" />
+    <File Path="README.md" />
+    <File Path="LICENSE" />
+  </Folder>
+</Solution>

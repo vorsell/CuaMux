@@ -1,0 +1,6 @@
+{
+  "jsonrpc": "2.0",
+  "id": "q7",
+  "method": "panel.action",
+  "params": { "action": "deny", "id": "request-id", "version": 2 }
+}

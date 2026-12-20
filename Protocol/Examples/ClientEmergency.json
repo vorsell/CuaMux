@@ -1,0 +1,6 @@
+{
+  "jsonrpc": "2.0",
+  "id": "q3",
+  "method": "client.command",
+  "params": { "action": "emergency" }
+}
