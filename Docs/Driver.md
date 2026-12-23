@@ -1,6 +1,6 @@
 # CuaMux · Windows Driver
 
-[中文](#中文) · [English](#english) · [PowerShell](#powershell)
+[中文](#中文) · [English](#english) · [PowerShell](#powershell) · [使用指南 / Guides](Index.md)
 
 ## 中文
 

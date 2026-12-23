@@ -125,12 +125,12 @@ public sealed partial class Coordinator
     private readonly Caller panelUser=new(new Actor("panel"),"panel");
 
     // A new Manager starts with a fresh registry. Showing its panel creates no client identity.
-    internal void OpenAfterRestart()
+    internal void OpenAfterRestart(bool reopen=true)
     {
         lock(sync)
         {
             life.Pinned=true;
-            gui.RequestMode(GuiMode.Window,true,"runtime",manual:true);
+            if(reopen) gui.RequestMode(GuiMode.Window,true,"runtime",manual:true);
             journal.Write(new(Now,"Manager","Restarted"));
         }
     }

@@ -53,7 +53,19 @@ public sealed class SettingsStore(string root,string endpoint)
         }
     }
 
-    internal void Save(Settings expected,Settings next)
+    // Windows can transiently refuse a replace while a freshly written file is being read.
+    // Retry the entire validation + replace step, never a delete/move fallback.
+    internal static void ReplaceWithRetry(Action replace)
+    {
+        for(int attempt=0;;attempt++)
+        {
+            try { replace(); return; }
+            catch(IOException e) when(OperatingSystem.IsWindows() && attempt<3 && (e.HResult&0xffff) is 32 or 33 or 1175)
+            { Thread.Sleep(20<<attempt); }
+        }
+    }
+
+    internal void Save(Settings expected,Settings next,Action<Action>? commit=null)
     {
         string document=Document(next);
         string file=FilePath;
@@ -71,14 +83,17 @@ public sealed class SettingsStore(string root,string endpoint)
             // Do not overwrite intervening hand edits or a malformed settings file.
             if(File.Exists(file))
             {
-                Protocol.Require(!File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint),"INVALID_PATH");
-                Protocol.Require(JsonElement.DeepEquals(Wire.Value(expected),Wire.Value(Load())),"CONFIG_CHANGED");
-                File.Replace(tmp,file,null);
+                ReplaceWithRetry(()=>
+                {
+                    Protocol.Require(!File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint),"INVALID_PATH");
+                    Protocol.Require(JsonElement.DeepEquals(Wire.Value(expected),Wire.Value(Load())),"CONFIG_CHANGED");
+                    if(commit==null) File.Replace(tmp,file,null); else commit(()=>File.Replace(tmp,file,null));
+                });
             }
             else
             {
                 Protocol.Require(JsonElement.DeepEquals(Wire.Value(expected),Wire.Value(new Settings())),"CONFIG_CHANGED");
-                File.Move(tmp,file);
+                if(commit==null) File.Move(tmp,file); else commit(()=>File.Move(tmp,file));
             }
             staged=false;
         }

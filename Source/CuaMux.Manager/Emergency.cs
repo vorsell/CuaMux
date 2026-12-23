@@ -58,7 +58,7 @@ public sealed partial class Coordinator
     {
         bool delegated=resume ? cfg.Management.SessionResume:cfg.Management.SessionStop;
         Protocol.Require(actor.Has(resume?Rights.Resume:Rights.Stop,Now) ||
-            delegated && actor.Has(Rights.Sessions,Now,actor.Access.Session),"CONTROL_REQUIRED");
+            delegated && actor.Any(Rights.Sessions,Now),"CONTROL_REQUIRED");
     }
 
     private void StopLocked(string source,StopPress? press,string? actor=null)
@@ -85,7 +85,7 @@ public sealed partial class Coordinator
         {
             trees.Forget(b);
             b.Accessibility=null;
-            b.Frame=null;
+            b.InvalidateFrame();
             b.Snapshot=null;
             b.Tree=null;
         }

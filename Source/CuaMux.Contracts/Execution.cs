@@ -10,7 +10,7 @@ public enum Failure
 {
     Cancelled, Deadline, Stopped, TargetChanged, Unsupported, PermissionRequired,
     CapabilityUnknown, Disconnected, Skipped, Busy, InvalidReply, ExecutionFailed,
-    StaleReference, FocusRequired, BackgroundUnavailable, OutsideFrame, AttachmentLimit, AccessDenied, DesktopLocked
+    StaleReference, FocusRequired, BackgroundUnavailable, OutsideFrame, AttachmentLimit, AccessDenied, DesktopLocked, PointerRequired
 }
 
 public sealed record TargetRef(string WindowId, string Generation,
@@ -124,7 +124,8 @@ public sealed record ExecutionResult(Scope Scope, int StopEpoch, StepResult[] St
                 operation?.Action is ActionKind.Capture or ActionKind.Tree or ActionKind.Probe)) capture = true;
             if (request.Steps[i].Writes && step.Status == StepStatus.Completed)
                 Protocol.Require(step.Dispatch == Dispatch.Sent);
-            if (step.ReadSubmitted) Protocol.Require(operation?.Action is ActionKind.Capture or ActionKind.Tree or ActionKind.Probe);
+            if (step.ReadSubmitted) Protocol.Require(operation?.Action is ActionKind.Capture or ActionKind.Tree or ActionKind.Probe ||
+                operation?.ConditionalWait == true);
             if (!request.Steps[i].Writes) Protocol.Require(step.Dispatch == Dispatch.NotSent);
             if (Frame != null) Protocol.Require(operation?.Action == ActionKind.Capture && capture);
             if (Observed != null) Protocol.Require(Observed.Id == request.Target.WindowId);
@@ -146,7 +147,7 @@ public sealed record ExecutionResult(Scope Scope, int StopEpoch, StepResult[] St
             return new StepResult(i, unknown ? StepStatus.Unknown : status,
                 unknown ? Dispatch.Unknown : Dispatch.NotSent,
                 unknown ? Cleanup.Unconfirmed : Cleanup.NotRequired, failure,ReadSubmitted:uncertain &&
-                step.Operation?.Action is ActionKind.Tree or ActionKind.Capture or ActionKind.Probe);
+                (step.Operation?.Action is ActionKind.Tree or ActionKind.Capture or ActionKind.Probe || step.Operation?.ConditionalWait==true));
         }).ToArray();
         return new(request.Scope, request.StopEpoch, steps);
     }

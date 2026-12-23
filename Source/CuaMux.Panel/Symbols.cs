@@ -4,7 +4,7 @@ namespace CuaMux.Panel;
 
 // A single 24-unit icon set. Paths scale with each monitor and inherit the button ink.
 internal enum Symbol { None, Windows, Shield, Dashboard, Sliders, Up, Down, Tray, Pause, Play,
-    Stop, Reset, Gear, Info, Keyboard, Pulse, Queue, Timer }
+    Stop, Reset, Gear, Info, Keyboard, Pulse, Queue, Timer, FoldRail, ExpandRail }
 
 internal static class Symbols
 {
@@ -23,6 +23,12 @@ internal static class Symbols
         }
         switch(symbol)
         {
+            case Symbol.FoldRail:
+            case Symbol.ExpandRail:
+                Box(2,4,20,16,3);Line(new(9,5),new(9,19));
+                if(symbol==Symbol.FoldRail) Line(new(17,9),new(14,12),new(17,15));
+                else Line(new(14,9),new(17,12),new(14,15));
+                break;
             case Symbol.Windows:
                 Box(3,3,15,13);Line(new(7,20),new(20,20),new(21,19),new(21,8));
                 Line(new(4,7),new(17,7));break;

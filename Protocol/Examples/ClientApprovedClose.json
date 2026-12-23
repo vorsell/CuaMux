@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": "request_ClientApprovedClose",
+  "method": "client.command",
+  "params": {
+    "action": "run",
+    "approval": "ticket_9",
+    "steps": [
+      {
+        "action": "close"
+      }
+    ]
+  }
+}

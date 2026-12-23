@@ -4,11 +4,14 @@ namespace CuaMux.Contracts;
 
 // Client credentials are transport data. Never serialize them into a user-facing result.
 public sealed record ClientOpen(string Owner, string Context, string? Name = null, string? Credential = null,
-    bool InspectOnly = false) : IBody
+    bool InspectOnly = false,string? ResumeSession=null,string? ResumeKind=null) : IBody
 {
     public void Validate()
     {
-        Protocol.Require(!InspectOnly || Credential == null);
+        Protocol.Require(!InspectOnly || Credential == null && ResumeKind==null);
+        Protocol.Require(ResumeKind==null && ResumeSession==null ||
+            ResumeKind is "manual" or "automatic" or "shared" && ResumeSession!=null && (ResumeKind=="shared")== (Credential==null));
+        if(ResumeSession!=null) Protocol.CheckId(ResumeSession);
         Protocol.Require(!string.IsNullOrWhiteSpace(Owner) && Owner.Length <= 512 && !Owner.Any(char.IsControl));
         Protocol.Require(Context.Length is > 0 and <= 100 &&
             Context.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'), "INVALID_CONTEXT");
@@ -18,7 +21,8 @@ public sealed record ClientOpen(string Owner, string Context, string? Name = nul
     public override string ToString() => nameof(ClientOpen);
 }
 
-public sealed record ClientReady(string ActorId, string? Credential = null) : IBody
+public sealed record ClientReady(string ActorId,string? Credential=null,string? ResumeMode=null,
+    Dictionary<string,string>? Bindings=null) : IBody
 {
     public void Validate()
     {
@@ -33,71 +37,12 @@ public enum CommandKind
     Start, Status, Doctor, Windows, Acquire, Info, Sessions, Heartbeat, Release,
     Shot, Tree, Snapshot, Click, Run, Task, Result, Pause, Resume, Emergency,
     Standby, Wake, Stop, Request, Requests, Confirm, Review, Withdraw, Reload,
-    Find, Snapshots, Diff, Revoke, BrokerStop, Relinquish, Takeover, Notifications, Gui
+    Find, Snapshots, Diff, Revoke, BrokerStop, Relinquish, Takeover, Notifications, Gui,
+    WaitWindow, Element, History, Reserve, Bind, Rebind, Owner, Results, DropResult, ClearResults,
+    DropSnapshot, ClearSnapshots, Tasks, Config, Restart, Launch, ClearQueue, Settings, Assist
 }
 
-public enum ActionKind
-{
-    Click, Wait, Capture, Tree, Probe, Press, Type, SetValue, Scroll, Drag,
-    Activate, Minimize, Maximize, Restore, Move, Resize, Close, ScrollControl, KeyDown, KeyUp, MouseDown, MouseUp
-}
-
-public sealed record ClientStep(ActionKind Action, int? DelayMs = null, bool Foreground = false,
-    string? Snapshot = null, string? Element = null, string? Frame = null, int? X = null, int? Y = null,
-    int? ToX = null, int? ToY = null, int? Width = null, int? Height = null, int? DurationMs = null,
-    string? Key = null, string[]? Modifiers = null, string? Text = null, string? Button = null,
-    string? Direction = null, int? Amount = null, int[]? Region = null, int? MaxDimension = null) : IBody
-{
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool Writes => Action is not (ActionKind.Capture or ActionKind.Wait or ActionKind.Tree or ActionKind.Probe);
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool Unsupported => Action is ActionKind.ScrollControl or ActionKind.KeyDown or ActionKind.KeyUp
-        or ActionKind.MouseDown or ActionKind.MouseUp;
-
-    public void Validate()
-    {
-        Protocol.Require(Action == ActionKind.Wait ? DelayMs is > 0 and <= Protocol.MaxTimeoutMs : DelayMs == null);
-        Protocol.Require(!Foreground || Action is ActionKind.Click or ActionKind.Press or ActionKind.Type
-            or ActionKind.Drag or ActionKind.Scroll);
-        Protocol.Require((Snapshot == null) == (Element == null));
-        if (Snapshot != null)
-        {
-            Protocol.CheckId(Snapshot);
-            Protocol.CheckId(Element);
-            Protocol.Require(Frame == null && Action is ActionKind.Click or ActionKind.SetValue or ActionKind.Press
-                or ActionKind.Type or ActionKind.ScrollControl);
-        }
-        if (Frame != null)
-        {
-            Protocol.CheckId(Frame);
-            Protocol.Require(Action is ActionKind.Click or ActionKind.Scroll or ActionKind.Drag);
-        }
-        Protocol.Require((X == null) == (Y == null) && (X != null) == (Action == ActionKind.Move || Frame != null));
-        Protocol.Require(X is null or (>= -131072 and <= 131072) && Y is null or (>= -131072 and <= 131072));
-        if (Frame != null) Protocol.Require(X >= 0 && Y >= 0);
-        Protocol.Require(Action == ActionKind.Drag
-            ? Frame != null && ToX >= 0 && ToY >= 0 && DurationMs is null or (>= 0 and <= 10000)
-            : ToX == null && ToY == null && DurationMs == null);
-        Protocol.Require(Action == ActionKind.Resize
-            ? Width is >= 1 and <= 32768 && Height is >= 1 and <= 32768 : Width == null && Height == null);
-        Protocol.Require(Action == ActionKind.Scroll
-            ? Frame != null && Direction is "up" or "down" or "left" or "right" && Amount is null or (>= 1 and <= 50)
-            : Direction == null && Amount == null);
-        Protocol.Require(Button == null || Action is ActionKind.Click or ActionKind.Drag &&
-            Element == null && Button is "left" or "middle" or "right");
-        Protocol.Require(Action == ActionKind.Press
-            ? Key is { Length: > 0 and <= 32 } && Key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
-            : Key == null);
-        if (Modifiers != null) Protocol.Require(Action == ActionKind.Press && Modifiers.Length is > 0 and <= 4 &&
-            Modifiers.Distinct().Count() == Modifiers.Length && Modifiers.All(x => x is "ctrl" or "shift" or "alt" or "win"));
-        Protocol.Require(Action is ActionKind.SetValue or ActionKind.Type ? Text is { Length: <= 8192 } : Text == null);
-        Protocol.Require(Action != ActionKind.SetValue || Element != null);
-        Protocol.Require(Region == null || Action == ActionKind.Capture && Region is [>= 0, >= 0, > 0, > 0]);
-        Protocol.Require(MaxDimension == null || Action == ActionKind.Capture && MaxDimension is >= 32 and <= 8192);
-    }
-}
-
-public enum ApprovalKind { Management, Elevation, Reviewer }
+public enum ApprovalKind { Management, Elevation, Reviewer, Operation }
 public sealed record ClientCommand(CommandKind Action, string? Target = null, string? Session = null,
     int? LeaseSeconds = null, int TimeoutMs = 15000, string? Id = null, ClientStep[]? Steps = null,
     bool Queue = false, int? TtlSeconds = null, bool Foreground = false, bool Paged = false,
@@ -110,7 +55,15 @@ public sealed record ClientCommand(CommandKind Action, string? Target = null, st
     int? MaxChildren = null, int? ProcessId = null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool Elevated = false,
-    Ability[]? Abilities = null, int? Version = null, NoticeMode? Notification = null, GuiMode? Gui=null) : IBody
+    Ability[]? Abilities = null, int? Version = null, NoticeMode? Notification = null, GuiMode? Gui=null,
+    string? WindowId=null, string? Title=null, int? IntervalMs=null,
+    string? ExactName=null, string? ExactValue=null, bool? Interactive=null, string[]? States=null,
+    string? Element=null, string? Field=null, string? Projection=null, bool? Summary=null, bool? Paths=null,
+    bool? IncludeCurrent=null, bool? Live=null, bool? WhenNoSessions=null, bool? ConfirmAction=null,
+    string? Pending=null, string? InFlight=null, string? AutomationId=null, string[]? Actions=null,
+    string? AgainstNode=null, bool? AllowMinimized=null, bool? Visible=null, bool? IncludeSelf=null,
+    bool? NoWaitForOthers=null,bool? RejectNewTasks=null,bool? Now=null,bool? Mine=null,
+    string? Approval=null,SettingEdit[]? Changes=null,string? Setting=null) : IBody
 {
     public void Validate()
     {
@@ -126,53 +79,144 @@ public sealed record ClientCommand(CommandKind Action, string? Target = null, st
         Protocol.Require(Target == null || (Target.Length is > 0 and <= 128 && !Target.Any(char.IsControl)));
         Protocol.Require(LeaseSeconds is null or (>= 1 and <= 86400) && TtlSeconds is null or (>= 1 and <= 3600));
         Protocol.Require(Queue || TtlSeconds == null);
-        Protocol.Require(ProbeMode == null || Action == CommandKind.Acquire);
-        Protocol.Require(ProcessId == null || ProcessId > 0 && Action is CommandKind.Windows or CommandKind.Acquire);
+        Protocol.Require(AllowMinimized==null && Visible==null || Action==CommandKind.WaitWindow);
+        Protocol.Require(IncludeSelf==null && NoWaitForOthers==null && RejectNewTasks==null && Now==null ||
+            Action==CommandKind.Stop && !Cancel && (Now!=true ||
+                IncludeSelf==null && NoWaitForOthers==null && RejectNewTasks==null && WhenNoSessions==null &&
+                AfterSeconds==null && IdleSeconds==null && At==null));
+        Protocol.Require(Mine==null || Action is CommandKind.Pause or CommandKind.Resume or CommandKind.ClearQueue or CommandKind.History or CommandKind.Tasks);
+        Protocol.Require(!(All && Mine==true) && (!(All || Mine==true) || Session==null));
+        if(Approval!=null)
+        {
+            Protocol.CheckId(Approval);
+            Protocol.Require(Action is CommandKind.Run or CommandKind.Click or CommandKind.Tree or CommandKind.Shot or CommandKind.Stop);
+        }
+        if(AgainstNode!=null) { Protocol.CheckId(AgainstNode); Protocol.Require(Action==CommandKind.Diff); }
+        Protocol.Require(Setting==null || Setting is {Length:>0 and <=90} && Action is CommandKind.Settings or CommandKind.Assist);
+        if(Changes!=null)
+            Protocol.Require(Action is CommandKind.Settings or CommandKind.Assist &&
+                Target is "apply" or "save" && Version>0 && Changes.Length is >0 and <=128 &&
+                Changes.All(x=>x is {Key.Length:>0 and <=90,Value.Length:<=1024}) &&
+                Changes.Select(x=>x.Key).Distinct().Count()==Changes.Length);
+        ValidateTarget();
+        ValidateRuntime();
+        ValidateQuery();
+        ValidateSteps();
+        ValidateApproval();
+    }
+
+    private void ValidateTarget()
+    {
+        bool binding=Action is CommandKind.Bind or CommandKind.Rebind;
+        Protocol.Require(ProbeMode == null || binding || Action == CommandKind.Acquire);
+        Protocol.Require(!binding || Session!=null && WindowId!=null);
+        Protocol.Require(Action!=CommandKind.Reserve || Session==null);
+        if(Action==CommandKind.Launch)
+            Protocol.Require(Target is {Length:>0 and <=64} && Target.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                && Session==null && WindowId==null && ProcessId==null,"INVALID_APPLICATION");
+        bool closing=Action==CommandKind.Run && Steps?.Any(s=>s?.Action==ActionKind.Close)==true;
+        bool locate = closing || binding || Action is CommandKind.Launch or CommandKind.Windows or CommandKind.Acquire or CommandKind.WaitWindow;
+        Protocol.Require(ProcessId == null || locate && ProcessId > 0);
+        Protocol.Require(WindowId == null || locate && Target == null);
+        if (WindowId != null) Protocol.CheckId(WindowId);
+        Protocol.Require(Title == null || locate && !closing && (Target == null || Action==CommandKind.Launch) && Title.Length is > 0 and <= 1024);
+        Protocol.Require(Action != CommandKind.WaitWindow || Target == null &&
+            (Session!=null ? WindowId==null && Title==null && ProcessId==null : WindowId != null || Title != null || ProcessId != null));
+        Protocol.Require(IntervalMs == null || Action is CommandKind.WaitWindow or CommandKind.Launch && IntervalMs is >= 20 and <= 10000);
+        Protocol.Require(Target == null || Action is CommandKind.Launch or CommandKind.Acquire or CommandKind.Windows or CommandKind.Gui or CommandKind.Settings or CommandKind.Assist);
+        Protocol.Require(!Elevated || binding || Action is CommandKind.Start or CommandKind.Acquire or CommandKind.Run
+            or CommandKind.Tree or CommandKind.Shot or CommandKind.Click);
+    }
+
+    private void ValidateRuntime()
+    {
+        Protocol.Require(ConfirmAction==null || Action is CommandKind.Restart or CommandKind.Rebind or CommandKind.Launch);
+        Protocol.Require(Action is not (CommandKind.Restart or CommandKind.Rebind or CommandKind.Launch) || ConfirmAction==true,"CONFIRM_REQUIRED");
+        Protocol.Require(Action!=CommandKind.Restart || Epoch>=0,"STALE_STOP");
+        Protocol.Require(Pending==null || Action==CommandKind.Pause && Pending is "hold" or "reject" or "cancel" or "drain");
+        Protocol.Require(InFlight==null || Action==CommandKind.Pause && InFlight is "step" or "finish" or "cancel");
+        Protocol.Require(Live==null || Action==CommandKind.Doctor);
+        Protocol.Require(WhenNoSessions==null || Action==CommandKind.Stop && WhenNoSessions==true);
+        int modes = (AfterSeconds.HasValue ? 1 : 0) + (IdleSeconds.HasValue ? 1 : 0) +
+            (WhenNoSessions==true && IdleSeconds==null ? 1 : 0) + (At.HasValue ? 1 : 0) + (Cancel ? 1 : 0);
+        Protocol.Require(modes == 0 || modes == 1 &&
+            (Action == CommandKind.Stop || Action == CommandKind.Task && Cancel));
+        Protocol.Require(AfterSeconds is null or (>= 1 and <= 2592000) &&
+            IdleSeconds is null or (>= 1 and <= 2592000));
+        Protocol.Require(!All || ((Action is CommandKind.Sessions or CommandKind.Release or CommandKind.History or CommandKind.Tasks or CommandKind.Pause or CommandKind.Resume or CommandKind.ClearQueue) && Session == null));
+        Protocol.Require(!IncludeInput || Action == CommandKind.Resume);
+    }
+
+    private void ValidateQuery()
+    {
+        Protocol.Require(Summary==null && Paths==null || Action==CommandKind.Diff);
+        Protocol.Require(Projection==null || Action is CommandKind.Element or CommandKind.Snapshot or CommandKind.Find);
+        if(Projection!=null) Protocol.CheckId(Projection);
+        Protocol.Require(IncludeCurrent==null || Action is CommandKind.DropSnapshot or CommandKind.ClearSnapshots);
+        Protocol.Require(Action is not (CommandKind.DropResult or CommandKind.DropSnapshot) || Id!=null);
+        Protocol.Require(Action is not (CommandKind.ClearResults or CommandKind.ClearSnapshots or CommandKind.Tasks) || Id==null);
+        Protocol.Require(Action == CommandKind.Find || ExactName == null && ExactValue == null &&
+            Interactive == null && States == null && AutomationId == null && Actions == null);
+        Protocol.Require(AutomationId == null || AxNode.ValidAutomationId(AutomationId));
+        Protocol.Require(Actions == null || Actions.Length is > 0 and <= AxNode.MaxActions && Actions.All(AxNode.ValidAction));
+        Protocol.Require(ExactName is null or { Length: <= 4096 } && ExactValue is null or { Length: <= 4096 });
+        if (States != null)
+            Protocol.Require(States.Length is > 0 and <= 12 && States.All(x => x is "enabled" or "disabled"
+                or "checked" or "unchecked" or "focused" or "selected" or "expanded" or "collapsed" or "readOnly"));
+        Protocol.Require((Action == CommandKind.Element) == (Element != null));
+        if (Element != null) Protocol.CheckId(Element);
+        Protocol.Require(Field == null || (Element != null && Field is "name" or "value") ||
+            (Action == CommandKind.Find && Search != null && Field is "name" or "value" or "automationId" or "actions"));
+        Protocol.Require(Action != CommandKind.Element || Field != null || Count == null && Offset == 0);
+        Protocol.Require(Against == null || Action == CommandKind.Diff);
+        Protocol.Require(Action is CommandKind.Tree or CommandKind.Find or CommandKind.Snapshot ||
+            Role == null && (Node == null || Action==CommandKind.Diff && AgainstNode!=null) && Depth == null && MaxChildren == null);
+        Protocol.Require(Search == null || Action is CommandKind.Find or CommandKind.Result or CommandKind.Tree or CommandKind.Snapshot);
+        Protocol.Require(Action != CommandKind.Tree || Id == null);
         if (Against != null) Protocol.CheckId(Against);
         if (Node != null) Protocol.CheckId(Node);
         Protocol.Require(Action != CommandKind.Diff || Against != null);
         Protocol.Require(Role is null or { Length: > 0 and <= 128 } && Depth is null or (>= 0 and <= 500) &&
             MaxChildren is null or (>= 1 and <= 1000));
-        Protocol.Require(!Queue || Action is CommandKind.Run or CommandKind.Click or CommandKind.Tree or CommandKind.Shot);
-        Protocol.Require(Action == CommandKind.Run ? Steps is { Length: > 0 and <= Protocol.MaxSteps } : Steps == null);
-        if (Steps != null)
-        {
-            Protocol.Require(Steps.All(x => x != null) && Steps.Count(x => x.Action == ActionKind.Capture) <= 1);
-            foreach (var step in Steps) step.Validate();
-        }
         if (Action is CommandKind.Task or CommandKind.Result or CommandKind.Confirm or CommandKind.Review or CommandKind.Withdraw)
             Protocol.Require(Id != null);
         Protocol.Require(Page is null or > 0 && Offset >= 0 && Count is null or > 0 && Skip >= 0);
         Protocol.Require(Search is null or { Length: > 0 and <= 512 });
         Protocol.Require(!Regex || Search != null);
-        Protocol.Require(Action == CommandKind.Find || Search == null || Page != null || (Offset == 0 && Count == null));
+        Protocol.Require(Action != CommandKind.Result || Search == null || Page != null || (Offset == 0 && Count == null));
         Protocol.Require(!Paged || Action is CommandKind.Windows or CommandKind.Info or CommandKind.Sessions
-            or CommandKind.Gui or CommandKind.Status or CommandKind.Doctor or CommandKind.Run or CommandKind.Find or CommandKind.Diff or CommandKind.Snapshot);
-        int modes = (AfterSeconds.HasValue ? 1 : 0) + (IdleSeconds.HasValue ? 1 : 0) +
-            (At.HasValue ? 1 : 0) + (Cancel ? 1 : 0);
-        Protocol.Require(modes == 0 || modes == 1 &&
-            (Action == CommandKind.Stop || Action == CommandKind.Task && Cancel));
-        Protocol.Require(AfterSeconds is null or (>= 1 and <= 2592000) &&
-            IdleSeconds is null or (>= 1 and <= 2592000));
+            or CommandKind.Gui or CommandKind.Status or CommandKind.Doctor or CommandKind.Run or CommandKind.Find or CommandKind.Diff or CommandKind.Snapshot
+            or CommandKind.Config or CommandKind.Tasks or CommandKind.Owner);
+    }
+
+    private void ValidateSteps()
+    {
+        Protocol.Require(!Queue || Action is CommandKind.Run or CommandKind.Click or CommandKind.Tree or CommandKind.Shot);
+        Protocol.Require(Action == CommandKind.Run ? Steps is { Length: > 0 and <= Protocol.MaxSteps } : Steps == null);
+        if (Steps != null)
+        {
+            Protocol.Require(Steps.All(x => x != null));
+            foreach (var step in Steps) step.Validate();
+        }
+        Protocol.Require(!Foreground || Action == CommandKind.Click);
+        Protocol.Require(Action != CommandKind.Run || !Paged || Steps!.All(s => s.Action != ActionKind.Capture));
+    }
+
+    private void ValidateApproval()
+    {
         Protocol.Require(DurationSeconds is null or (>= 1 and <= 86400) &&
             MaxOperations is null or (>= 1 and <= 100000));
-        Protocol.Require(Action != CommandKind.Request || Kind != null);
-        Protocol.Require(!Elevated || Action is CommandKind.Start or CommandKind.Acquire or CommandKind.Run
-            or CommandKind.Tree or CommandKind.Shot or CommandKind.Click);
+        Protocol.Require(Action != CommandKind.Request || Kind is not (null or ApprovalKind.Operation));
         Protocol.Require(Abilities == null || (Action==CommandKind.Request && Kind==ApprovalKind.Elevation ||
             Action==CommandKind.Review) && Permission.Valid(Abilities));
         Protocol.Require(Version == null || Version > 0 && Action is CommandKind.Confirm or CommandKind.Review
-            or CommandKind.Withdraw or CommandKind.Revoke);
+            or CommandKind.Withdraw or CommandKind.Revoke or CommandKind.Settings or CommandKind.Assist);
         Protocol.Require(Action!=CommandKind.Revoke || Id!=null);
         Protocol.Require(Notification==null || Action==CommandKind.Notifications);
         Protocol.Require(Action is CommandKind.Request or CommandKind.Review ||
             (DurationSeconds==null && MaxOperations==null));
         Protocol.Require(!Wait || Action == CommandKind.Requests);
-        Protocol.Require(!All || ((Action is CommandKind.Sessions or CommandKind.Release) && Session == null));
-        Protocol.Require(!Foreground || Action == CommandKind.Click);
         Protocol.Require(!Deny || Action == CommandKind.Review);
-        Protocol.Require(!IncludeInput || Action == CommandKind.Resume);
-        Protocol.Require(Action != CommandKind.Run || !Paged || Steps!.All(s => s.Action != ActionKind.Capture));
     }
 }
 

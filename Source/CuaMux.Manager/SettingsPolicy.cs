@@ -11,98 +11,43 @@ namespace CuaMux.Manager;
 // JSON paths from panel input, and never promote a restart-only value into a live service.
 internal static class SettingsPolicy
 {
-    private sealed record Field(string Key,string Group,SettingKind Kind,SettingEffect Effect,
-        string[]? Choices=null,int? Min=null,int? Max=null);
-    private static readonly Field[] fields=
-    [
-        new("gui.language","general",Choice,Live,["zh","en"]),
-        new("gui.theme","general",Choice,Live,["system","light","dark"]),
-        new("gui.startup","general",Choice,Restart,["off","tray","window"]),
-        new("gui.allowShow","general",Toggle,Live),
-        new("gui.restartLimit","general",Number,Next,null,0,5),
+    private sealed record Field(string Key,string Tab,string Group,int Order,SettingKind Kind,SettingEffect Effect,
+        JsonElement Default,string Category,string Access,int PermissionVersion,string[]? Choices=null,int? Min=null,int? Max=null);
+    private static readonly Field[] fields=LoadCatalog();
+    private static Field[] LoadCatalog()
+    {
+        using var stream=typeof(SettingsPolicy).Assembly.GetManifestResourceStream("SettingsCatalog.json")!;
+        using var bytes=new MemoryStream();
+        stream.CopyTo(bytes);
+        var list=Wire.Decode<Field[]>(bytes.ToArray()).OrderBy(f=>f.Order).ToArray();
+        var defaults=Object(new());
+        foreach(var item in list)
+        {
+            var (parent,key)=Locate(defaults,item.Key);
+            if(!JsonNode.DeepEquals(parent[key],JsonNode.Parse(item.Default.GetRawText())) ||
+                item.Tab is not ("general" or "sessions" or "actions" or "approvals" or "alerts" or "storage") ||
+                item.Category is not ("appearance" or "runtime" or "behavior" or "data" or "safety" or "identity") ||
+                item.PermissionVersion is <1 or >2 || item.Access is not ("user" or "read" or "delegate"))
+                throw new InvalidDataException($"Invalid setting definition {item.Key}");
+        }
+        return list;
+    }
 
-        new("idleAction","services",Choice,Live,["auto","standby","keepAlive","exit"]),
-        new("idleSeconds","services",Number,Live,null,1,2592000),
-        new("executorIdleSeconds","services",Number,Live,null,0,2592000),
-        new("elevation.executorIdleSeconds","services",Number,Live,null,1,86400),
-        new("elevation.brokerSeconds","services",Number,Live,null,0,2592000),
-
-        new("leaseSeconds","sessions",Number,Next,null,1,86400),
-        new("chainSeconds","sessions",Number,Next,null,0,60),
-        new("queue.maxTotal","sessions",Number,Live,null,1,1024),
-        new("queue.maxPerSession","sessions",Number,Live,null,1,1024),
-        new("queue.ttlSeconds","sessions",Number,Next,null,1,3600),
-        new("queue.resultSeconds","sessions",Number,Live,null,1,3600),
-        new("queue.resultMiB","sessions",Number,Live,null,1,256),
-
-        new("autoAssign","management",Toggle,Next),
-        new("management.leaseSeconds","management",Number,Next,null,0,2592000),
-        new("management.renewOnActivity","management",Toggle,Live),
-        new("management.takeoverIdleSeconds","management",Number,Live,null,0,2592000),
-        new("management.exclusiveSessions","management",Toggle,Live),
-        new("management.initialReviewer","management",Toggle,Next),
-        new("management.allowStop","management",Toggle,Next),
-        new("management.allowResume","management",Toggle,Next),
-        new("management.sessionStop","management",Toggle,Live),
-        new("management.sessionResume","management",Toggle,Live),
-        new("requests.management","management",Choice,Next,["twoStep","reviewer","dialog","direct"]),
-        new("requests.elevation","management",Choice,Next,["twoStep","reviewer","dialog","direct"]),
-        new("requests.timeoutSeconds","management",Number,Next,null,5,600),
-        new("requests.reviewerWaitSeconds","management",Number,Live,null,0,600),
-
-        new("elevation.enabled","elevation",Toggle,Live),
-        new("elevation.allowPrestart","elevation",Toggle,Live),
-        new("elevation.notification","elevation",Choice,Live,["off","first","grant","always"]),
-        new("elevation.minimumNotification","elevation",Choice,Live,["off","first","grant","always"]),
-        new("elevation.notifyStartup","elevation",Toggle,Next),
-        new("elevation.grant.defaultDurationSeconds","elevation",Number,Next,null,1,86400),
-        new("elevation.grant.defaultMaxOperations","elevation",Number,Next,null,1,100000),
-        new("elevation.grant.maxSeconds","elevation",Number,Live,null,1,86400),
-        new("elevation.grant.maxOperations","elevation",Number,Live,null,1,100000),
-        new("elevation.grant.defaultAbilities","elevation",Multiple,Next,["read","activate","window","input"]),
-        new("elevation.grant.allowedAbilities","elevation",Multiple,Live,["read","activate","window","input"]),
-
-        new("emergencyStop.enabled","stop",Toggle,Live),
-        new("emergencyStop.hotkey","stop",Text,Live),
-        new("emergencyStop.consume","stop",Toggle,Live),
-        new("emergencyStop.followElevation","stop",Toggle,Live),
-        new("emergencyStop.requireManualResume","stop",Toggle,Live),
-        new("stopPolicy","stop",Choice,Live,["retain","revoke","shutdownBroker"]),
-
-        new("desktop.probeMode","tree",Choice,Next,["async","sync","off"]),
-        new("desktop.probeWaitMs","tree",Number,Next,null,0,1000),
-        new("desktop.probeTimeoutMs","tree",Number,Next,null,100,60000),
-        new("desktop.snapshots","tree",Number,Next,null,1,16),
-        new("desktop.cacheMiB","tree",Number,Next,null,1,512),
-
-        new("results.pageChars","results",Number,Next,null,1,16000),
-        new("results.maxResults","results",Number,Live,null,1,64),
-        new("results.cacheSeconds","results",Number,Live,null,1,86400),
-        new("results.cacheMiB","results",Number,Live,null,1,512),
-
-        new("sounds.enabled","feedback",Toggle,Live),
-        new("sounds.emergencyStop","feedback",Toggle,Live),
-        new("sounds.resume","feedback",Toggle,Live),
-        new("sounds.warning","feedback",Toggle,Live),
-        new("sounds.respectQuiet","feedback",Toggle,Live),
-        new("approvalNotification.windows","feedback",Toggle,Live),
-        new("approvalNotification.sound","feedback",Toggle,Live),
-        new("approvalNotification.reviewerDelaySeconds","feedback",Number,Live,null,0,600),
-        new("approvalNotification.intervalSeconds","feedback",Number,Live,null,1,3600),
-        new("approvalNotification.repeatSeconds","feedback",Number,Live,null,0,3600),
-        new("approvalNotification.notifyWhenFocused","feedback",Toggle,Live),
-        new("approvalNotification.autoShow","feedback",Toggle,Live),
-        new("approvalNotification.autoFocus","feedback",Toggle,Live),
-
-        new("logsDirectory","storage",SettingKind.Directory,Restart),
-        new("screenshotsDirectory","storage",SettingKind.Directory,Next),
-        new("audit.retentionDays","storage",Number,Restart,null,1,3650),
-        new("audit.maxFileMiB","storage",Number,Restart,null,1,1024),
-        new("audit.maxTotalMiB","storage",Number,Restart,null,1,8192),
-
-        new("desktop.library","advanced",Library,Restart),
-        new("startupSeconds","advanced",Number,Restart,null,1,120),
-    ];
+    // A field's category controls presentation only. Capability IDs and release boundaries
+    // remain independent of names, translations and the order of the settings pages.
+    internal static IEnumerable<string> PermissionIds(int version)
+    {
+        foreach(var f in fields.Where(f=>f.PermissionVersion==version && f.Access!="user"))
+        {
+            yield return "read."+f.Key;
+            if(f.Access!="delegate") continue;
+            if(f.Effect!=Restart) yield return "apply."+f.Key;
+            yield return "save."+f.Key;
+        }
+    }
+    internal static bool CanRead(string key)=>byKey.TryGetValue(key,out var f) && f.Access is "read" or "delegate";
+    internal static bool CanWrite(string key,bool live)=>byKey.TryGetValue(key,out var f) &&
+        f.Access=="delegate" && (!live || f.Effect!=Restart);
     private static readonly Dictionary<string,Field> byKey=fields.ToDictionary(x=>x.Key);
     internal static JsonObject Object(Settings settings)=>JsonNode.Parse(Wire.Encode(settings))!.AsObject();
     private static readonly JsonObject defaults=Object(new());
@@ -118,7 +63,7 @@ internal static class SettingsPolicy
         var (parent,name)=Locate(data,field.Key);
         return parent[name] switch
         {
-            null=>"",
+            null=>field.Kind==Rules?"{}":"",
             JsonArray a=>string.Join(",",a.Select(x=>x!.GetValue<string>())),
             JsonValue v when v.GetValueKind()==JsonValueKind.String=>v.GetValue<string>(),
             var other=>other.ToJsonString()
@@ -129,9 +74,16 @@ internal static class SettingsPolicy
     {
         var disk=Object(saved);var live=Object(current);
         return fields.Select(f=>new SettingInfo(f.Key,f.Group,f.Kind,f.Effect,
-            Read(defaults,f),Read(disk,f),Read(live,f),f.Choices,f.Min,f.Max)).ToArray();
+            Read(defaults,f),Read(disk,f),Read(live,f),f.Kind==Rules?OperationPolicy.Keys:f.Choices,f.Min,f.Max,f.Tab,f.Access=="delegate",f.Category)).ToArray();
     }
 
+    internal static object Sources(Settings saved,Settings current,Func<SettingInfo,bool>? canRead=null) =>
+        Describe(saved,current).Where(f=>canRead==null || canRead(f)).Select(f=>
+    {
+        bool hidden=f.Kind is Library or SettingKind.Directory;
+        return new {f.Key,f.Effect,source=f.Current!=f.Saved?"runtime":f.Saved!=f.Default?"saved":"default",
+            value=hidden?null:f.Current,redacted=hidden,configured=f.Current.Length>0};
+    }).ToArray();
     private static JsonNode? Value(Field f,string text)
     {
         switch(f.Kind)
@@ -144,12 +96,17 @@ internal static class SettingsPolicy
                     n>=f.Min && n<=f.Max,"INVALID_SETTING");
                 return JsonValue.Create(n);
             case Choice:
-                Protocol.Require(f.Choices!.Contains(text),"INVALID_SETTING");
+                // The panel discovers packs locally. Keep the preference if a pack is temporarily absent.
+                Protocol.Require(f.Key=="gui.language"?LanguageId.Valid(text):f.Choices!.Contains(text),"INVALID_SETTING");
                 return JsonValue.Create(text);
             case Multiple:
                 var names=text.Split(',');
                 Protocol.Require(names.All(f.Choices!.Contains) && names.Distinct().Count()==names.Length,"INVALID_SETTING");
                 return JsonSerializer.SerializeToNode(names);
+            case Rules:
+                var rules=Wire.Decode<Dictionary<string,ActionPolicy>>(System.Text.Encoding.UTF8.GetBytes(text));
+                OperationPolicy.Validate(rules);
+                return rules.Count==0?null:JsonSerializer.SerializeToNode(Wire.Value(rules));
             case Library when text=="":return null;
             default:return JsonValue.Create(text);
         }
@@ -177,6 +134,6 @@ internal static class SettingsPolicy
     {
         var fields=Describe(saved,current);
         restart=fields.Any(f=>f.Effect==Restart && f.Saved!=f.Current);
-        return Patch(current,fields.Select(f=>new SettingEdit(f.Key,f.Saved)),true);
+        return Patch(current,fields.Select(f=>new SettingEdit(f.Key,f.Saved)),true) with {OperationRules=saved.OperationRules};
     }
 }

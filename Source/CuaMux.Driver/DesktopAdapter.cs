@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace CuaMux.Driver;
 
-public sealed class DesktopAdapter : IDisposable
+public sealed partial class DesktopAdapter : IDisposable
 {
     private readonly IDriver driver;
     private readonly WindowEvents events = new();
@@ -39,7 +39,7 @@ public sealed class DesktopAdapter : IDisposable
         }
         Reply Done(byte[]? bytes=null,FrameInfo? frame=null,WindowInfo? state=null,bool? effect=null)
         {
-            var attachment=bytes==null?null:new Attachment(Protocol.NewId(),frame==null?"application/json":"image/png",bytes.Length);
+            var attachment=bytes==null?null:new Attachment(Protocol.NewId(),frame==null?"application/json":command.Operation?.Format=="jpeg"?"image/jpeg":"image/png",bytes.Length);
             StepResult step=new(0,StepStatus.Completed,submitted ? Dispatch.Sent : Dispatch.NotSent,Cleanup.NotRequired,
                 Effect: effect==null ? null : effect.Value ? Effect.Verified : Effect.Unverified,
                 Evidence:effect==true ? Evidence.WindowState : null,ReadSubmitted:readSent);
@@ -74,6 +74,12 @@ public sealed class DesktopAdapter : IDisposable
             }
             if (op==null || op.Unsupported) return Bad(Failure.Unsupported);
             var target=windows.Check(id);
+            if(op.ConditionalWait)
+            {
+                CheckGate(()=>readSent=true);
+                await WaitForConditionAsync(op,target,held=>entered=held,token);
+                return Done();
+            }
             if(Windows.WindowCommand(op.Action))
             {
                 void CheckWindow()
@@ -109,24 +115,27 @@ public sealed class DesktopAdapter : IDisposable
                 return Done(state:observed,effect:Windows.Changed(op,observed));
             }
             if(target.Info.State=="minimized") return Bad(Failure.TargetChanged);
-            if(op.Foreground && !target.Info.Focused)
-            {
-                // Do not monopolize the driver while waiting for user focus.
-                lane.Release();
-                entered=false;
-                while (!windowsFocused())
-                {
-                    token.ThrowIfCancellationRequested();
-                    await Task.Delay(40,token);
-                }
-                await lane.WaitAsync(token);
-                entered=true;
-                bool windowsFocused()=>Windows.Focused(target.Key.Handle);
-            }
+            // The Manager performed any long wait. Never continue waiting after its final checks.
             var currentTarget=windows.Check(id);
             if(!Actions.SameView(target.Info,currentTarget.Info)) return Bad(Failure.TargetChanged);
-            if(op.Foreground && !currentTarget.Info.Focused) return Bad(Failure.FocusRequired);
+            CheckInputConditions(op,currentTarget.Info);
             var frame=op.Frame!=null && frames.TryGetValue(op.Frame,out var entry) && entry.Window==id ? entry.Frame : null;
+            if(op.Action==ActionKind.MovePointer)
+            {
+                var (x,y)=Actions.Point(currentTarget.Info,op,frame);
+                var point=new Point(target.Info.Bounds.X+x,target.Info.Bounds.Y+y);
+                CheckGate(()=>
+                {
+                    var final=windows.Check(id);
+                    if(!Actions.SameView(currentTarget.Info,final.Info) || !final.Info.Focused ||
+                        !Windows.Hit(final.Key.Handle,point)) throw new DriverError(Failure.TargetChanged);
+                    submitted=true;
+                    if(!Windows.MovePointer(point)) throw new DriverError(Failure.ExecutionFailed);
+                });
+                Invalidate();
+                var state=windows.Current(id)?.Info;
+                return Done(state:state,effect:state?.Focused==true && Windows.At(point) && Windows.Hit(target.Key.Handle,point));
+            }
             var call=Actions.Map(currentTarget,op,trees.GetValueOrDefault(id),frame);
             if(!driver.Supports(call.Name)) return Bad(Failure.Unsupported);
             if(op.Writes || op.Action is ActionKind.Tree or ActionKind.Probe) trees.Remove(id);
@@ -134,7 +143,23 @@ public sealed class DesktopAdapter : IDisposable
             Task<JsonObject>? pending=null;
             CheckGate(()=>
             {
-                if(op.Foreground && !Windows.Focused(target.Key.Handle)) throw new DriverError(Failure.FocusRequired);
+                var final=windows.Check(id);
+                if(!Actions.SameView(currentTarget.Info,final.Info)) throw new DriverError(Failure.TargetChanged);
+                CheckInputConditions(op,final.Info);
+                if(op.Coordinate && op.Frame==null)
+                {
+                    var verified=Actions.Map(final,op,null,null);
+                    if(!call.Args.SequenceEqual(verified.Args)) throw new DriverError(Failure.TargetChanged);
+                }
+                if(op.Foreground && op.Coordinate)
+                {
+                    bool Visible(bool end)
+                    {
+                        var (x,y)=Actions.Point(final.Info,op,frame,end);
+                        return Windows.Hit(final.Key.Handle,new(final.Info.Bounds.X+x,final.Info.Bounds.Y+y));
+                    }
+                    if(!Visible(false) || op.Action==ActionKind.Drag && !Visible(true)) throw new DriverError(Failure.TargetChanged);
+                }
                 submitted=op.Writes;
                 readSent=!op.Writes;
                 pending=driver.InvokeAsync(call.Name,call.Args,token);
@@ -147,7 +172,7 @@ public sealed class DesktopAdapter : IDisposable
                 !Actions.SameView(target.Info,windows.Check(id).Info)) return Bad(Failure.TargetChanged);
             if(op.Action==ActionKind.Capture)
             {
-                var captured=Images.Read(raw,target.Info,op);
+                var captured=Images.Read(raw,target.Info,op,target.Key.Handle);
                 token.ThrowIfCancellationRequested();
                 while(frames.Count>=1024) frames.Remove(frames.Keys.First());
                 frames[captured.Frame.Id]=(id,captured.Frame);

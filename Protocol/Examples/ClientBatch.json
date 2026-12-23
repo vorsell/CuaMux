@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "id": "request_ClientBatch",
+  "method": "client.command",
+  "params": {
+    "action": "run",
+    "steps": [
+      {
+        "action": "capture",
+        "maxDimension": 300
+      },
+      {
+        "action": "click",
+        "frame": "latest",
+        "space": "client",
+        "x": 64,
+        "y": 72
+      },
+      {
+        "action": "capture",
+        "format": "jpeg",
+        "maxDimension": 300
+      }
+    ]
+  }
+}

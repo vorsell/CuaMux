@@ -13,9 +13,10 @@ internal sealed class Server : IDisposable
 
     // Reserve the endpoint until the retiring services have all been disposed.
     private NamedPipeServerStream listener = Listener(true);
+    public bool ReopenPanel {get;private set;}=true;
     public void Dispose() => listener.Dispose();
 
-    public async Task<bool> RunAsync(Settings settings, bool reopen)
+    public async Task<bool> RunAsync(Settings settings, bool reopen,bool replacement=false)
     {
         using var lifetime = new CancellationTokenSource();
         string id = Protocol.NewId();
@@ -32,7 +33,7 @@ internal sealed class Server : IDisposable
                 new BrokerLink(id,new(settings.Desktop.Library!,settings.EmergencyStop),listeners))
             { PostSound=sounds.Post, PreviewSound=sounds.Preview };
         var clients = new List<Task>();
-        if (reopen) state.OpenAfterRestart();
+        if (replacement || reopen) state.OpenAfterRestart(reopen);
         if (!backend.Simulated) state.Desktop(!DesktopState.InputAccessible());
         var panel=new PanelHost(state,id).RunAsync(lifetime.Token);
         var tick = MonitorAsync(state, !backend.Simulated, lifetime.Token);
@@ -41,12 +42,12 @@ internal sealed class Server : IDisposable
             while (!state.Exiting.IsCompleted)
             {
                 var accept = listener.WaitForConnectionAsync(lifetime.Token);
-                if (reopen)
+                if (replacement || reopen)
                 {
                     // Only the replacement process has a waiting parent.
                     await Console.Out.WriteLineAsync("READY");
                     await Console.Out.FlushAsync();
-                    reopen = false;
+                    reopen = replacement = false;
                 }
                 var done = await Task.WhenAny(accept, state.Exiting, tick);
                 if (done == tick) { await tick; break; }
@@ -78,6 +79,7 @@ internal sealed class Server : IDisposable
             catch (OperationCanceledException) { }
             catch (TimeoutException) when (!state.RestartRequested) { }
         }
+        ReopenPanel=state.ReopenPanel;
         return state.RestartRequested;
     }
 

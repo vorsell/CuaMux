@@ -37,6 +37,42 @@ internal static partial class Suite
             Check(SettingsStore.Document(same).Trim()=="{}");
             return System.Threading.Tasks.Task.CompletedTask;
         });
+        Test("language tags flow through settings and panel without becoming file paths",()=>
+        {
+            var next=SettingsPolicy.Patch(new(),[new("gui.language","fr-ca")],true);
+            Check(next.Gui.Language=="fr-ca");
+            Check(SettingsPolicy.Reload(new(),next,out bool restart).Gui.Language=="fr-ca" && !restart);
+            new PanelCommand(PanelAction.Preferences,Language:"zh-Hant-TW",Theme:"system").Validate();
+            foreach(string bad in new[]{"../en","en.json","C:/en","", "fr--ca","zh ", "fr/CA"})
+            {
+                Throws<ProtocolException>(()=>new PanelCommand(PanelAction.Preferences,Language:bad,Theme:"dark").Validate());
+                Throws<ProtocolException>(()=>SettingsPolicy.Patch(new(),[new("gui.language",bad)],false),"INVALID_SETTING");
+                Throws<ProtocolException>(()=>new Settings {Gui=new(Language:bad)}.Validate(),"INVALID_CONFIG");
+            }
+            return System.Threading.Tasks.Task.CompletedTask;
+        });
+        Test("replace retries only transient Windows errors, with revalidation and a hard limit",()=>
+        {
+            if(!OperatingSystem.IsWindows()) return System.Threading.Tasks.Task.CompletedTask;
+            int calls=0;
+            IOException Busy()=>new("synthetic",unchecked((int)0x80070497));
+            SettingsStore.ReplaceWithRetry(()=>{ if(++calls==1) throw Busy(); });
+            Check(calls==2);
+            calls=0;
+            Throws<ProtocolException>(()=>SettingsStore.ReplaceWithRetry(()=>
+            {
+                if(++calls==1) throw Busy();
+                throw new ProtocolException("CONFIG_CHANGED");
+            }),"CONFIG_CHANGED");
+            Check(calls==2);
+            calls=0;
+            Throws<IOException>(()=>SettingsStore.ReplaceWithRetry(()=>{calls++;throw Busy();}));
+            Check(calls==4);
+            calls=0;
+            Throws<IOException>(()=>SettingsStore.ReplaceWithRetry(()=>{calls++;throw new IOException("other");}));
+            Check(calls==1);
+            return System.Threading.Tasks.Task.CompletedTask;
+        });
         Test("sparse atomic settings save, reset, external edits and invalid paths",()=>
         {
             var store=Storage();

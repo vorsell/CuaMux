@@ -35,6 +35,11 @@ internal static partial class Suite
         }
         SettingsCases();
         ManagerCases();
+        MigrationCases();
+        P1Cases();
+        FollowUpCases();
+        GroupUpgradeCases();
+        SettingGrantCases();
         BrokerCases();
         PanelCases();
         EmergencyCases();

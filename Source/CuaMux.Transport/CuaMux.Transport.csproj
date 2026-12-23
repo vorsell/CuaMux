@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../CuaMux.Contracts/CuaMux.Contracts.csproj" />
+    <InternalsVisibleTo Include="CuaMux.ProtocolTests" />
   </ItemGroup>
 </Project>

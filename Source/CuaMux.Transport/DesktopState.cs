@@ -39,8 +39,32 @@ public static class DesktopState
                 ? level==0?Privilege.Standard:Privilege.Elevated : Privilege.Unknown;
     }
 
+    [DllImport("wtsapi32.dll",ExactSpelling=true)]
+    private static extern bool WTSQuerySessionInformationW(nint server,int session,int kind,out nint data,out uint size);
+    [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(nint data);
+
+    // WTSINFOEXW has a DWORD level and an 8-byte aligned union. Only read the
+    // fixed level-1 prefix (session ID, connection state, lock flags), never names.
+    internal static bool ActiveUnlockedSession(nint data,uint size)
+    {
+        const int level1=8, active=0, unlocked=1;
+        return data!=0 && size>=level1+12 && Marshal.ReadInt32(data)==1 &&
+            Marshal.ReadInt32(data,level1+4)==active && Marshal.ReadInt32(data,level1+8)==unlocked;
+    }
+
+    private static bool SessionUnlocked()
+    {
+        const int currentSession=-1, sessionInfoEx=25;
+        if(!WTSQuerySessionInformationW(0,currentSession,sessionInfoEx,out var data,out uint size)) return false;
+        try { return ActiveUnlockedSession(data,size); }
+        finally { if(data!=0) WTSFreeMemory(data); }
+    }
+
     public static bool InputAccessible()
     {
+        // The default input desktop can reappear while the workstation is still locked.
+        // Conversely an unlocked session may have switched to a secure desktop for UAC.
+        if(!SessionUnlocked()) return false;
         nint desktop = OpenInputDesktop(0,false,1);
         if (desktop==0) return false;
         try

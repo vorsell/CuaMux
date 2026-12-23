@@ -8,6 +8,10 @@ internal enum ApprovalSource { Caller, Reviewer, User, Policy }
 internal sealed class Ticket(Caller owner, ApprovalKind kind, Binding? binding, ReviewMode mode,
     long now, long deadline, int seconds, int operations)
 {
+    public string? Fingerprint {get;init;}
+    public string? Operation {get;init;}
+    public bool Submitted {get;set;}
+    public ActionPolicy Required {get;init;}
     public string Id { get; } = Protocol.NewId();
     public Caller Owner => owner;
     public Binding? Session => binding;
@@ -33,7 +37,7 @@ internal sealed class Ticket(Caller owner, ApprovalKind kind, Binding? binding, 
     public bool Waiting => State is Decision.Pending or Decision.Activating;
     public long? Reminded { get; set; }
 
-    public object Summary(long now) => new { requestId = Id, actor = owner.Id, owner.Actor.Name, session = binding?.Id??ManagedSession,
+    public object Summary(long now) => new { requestId = Id, Operation, actor = owner.Id, owner.Actor.Name, session = binding?.Id??ManagedSession,
         target=binding?.Window, pid=binding?.Details?.Pid, app=binding?.Details?.App, Abilities, Version,
         remainingOperations=State==Decision.Active?Remaining:0,
         remainingSeconds=Math.Max(0,((Waiting?Deadline:State==Decision.Active?Until:0)-now+999)/1000),
@@ -114,12 +118,7 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
                 "REQUEST_PENDING");
             return current;
         }
-        if (entries.Count >= 256)
-        {
-            var old = entries.Values.FirstOrDefault(t => !t.Waiting && t.State != Decision.Active);
-            if (old == null) throw new ProtocolException("REQUEST_CAPACITY");
-            entries.Remove(old.Id);
-        }
+        MakeRoom();
         var mode = high ? cfg.Requests.Elevation : cfg.Requests.Management;
         // Delegation of approval authority is reserved for the trusted user interface.
         if(kind==ApprovalKind.Reviewer) mode=ReviewMode.Dialog;
@@ -129,6 +128,29 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
         entries.Add(ticket.Id, ticket);
         Change(ticket, Decision.Pending, now);
         if (mode == ReviewMode.Direct) Decide(ticket.Id, null, ApprovalSource.Policy, false, now,defer && high);
+        return ticket;
+    }
+
+    private void MakeRoom()
+    {
+        if (entries.Count >= 256)
+        {
+            var old = entries.Values.FirstOrDefault(t => !t.Waiting && t.State != Decision.Active);
+            if (old == null) throw new ProtocolException("REQUEST_CAPACITY");
+            entries.Remove(old.Id);
+        }
+    }
+
+    public Ticket Operation(Caller caller,Binding? binding,string description,string fingerprint,ActionPolicy policy,long now,int seconds)
+    {
+        var prior=entries.Values.FirstOrDefault(t=>t.Waiting && t.Owner.Key==caller.Key && t.Kind==ApprovalKind.Operation &&
+            t.Fingerprint==fingerprint && t.Session==binding && t.Required==policy);
+        if(prior!=null) return prior;
+        MakeRoom();
+        var ticket=new Ticket(caller,ApprovalKind.Operation,binding,Enum.Parse<ReviewMode>(policy.ToString()),
+            now,now+seconds*1000L,seconds,1) {Operation=description,Fingerprint=fingerprint,Required=policy};
+        entries.Add(ticket.Id,ticket);
+        Change(ticket,Decision.Pending,now);
         return ticket;
     }
 
@@ -177,6 +199,16 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
                 throw new ProtocolException("ELEVATION_UNAVAILABLE");
             }
         }
+        var required=t.Kind switch {
+            ApprovalKind.Reviewer=>Rights.Review,
+            ApprovalKind.Management=>Rights.Read | Rights.Sessions,
+            _=>Rights.None
+        };
+        if(!registry.Enabled.HasFlag(required))
+        {
+            Change(t,Decision.Cancelled,now);
+            throw new ProtocolException("PERMISSION_DISABLED");
+        }
         t.Until = now + t.Seconds * 1000L;
         if(t.Kind==ApprovalKind.Reviewer)
         {
@@ -190,7 +222,7 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
         }
         if (t.Kind == ApprovalKind.Management)
         {
-            if (t.Owner.Actor.Access.Rights != Rights.None)
+            if (t.Owner.Actor.Assigned)
             {
                 Change(t, Decision.Cancelled, now);
                 throw new ProtocolException("ALREADY_ASSIGNED");
@@ -217,7 +249,7 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
         foreach (var t in entries.Values.Where(t => target == null || t.Session == target || t.ManagedSession==target.Id))
         {
             if (t.Waiting) Change(t, Decision.Cancelled, now);
-            else if (t.State==Decision.Active && (target!=null || !retain && t.Kind==ApprovalKind.Elevation))
+            else if (t.State==Decision.Active && (target!=null || t.Kind==ApprovalKind.Operation || !retain && t.Kind==ApprovalKind.Elevation))
                 Change(t, Decision.Revoked, now);
         }
     }
@@ -226,6 +258,7 @@ internal sealed class Approvals(Registry registry, IAudit audit, Action<Reminder
     {
         foreach (var t in entries.Values)
         {
+            if(t.Kind==ApprovalKind.Operation && t.OwnerVersion!=t.Owner.Actor.Access.Version) End(t,now,Decision.Revoked);
             if(t.Kind==ApprovalKind.Management && t.State==Decision.Active &&
                t.AssignmentVersion!=t.Owner.Actor.Access.Version) Change(t,Decision.Revoked,now);
             if (t.Waiting && now >= t.Deadline) Change(t, Decision.Expired, now);

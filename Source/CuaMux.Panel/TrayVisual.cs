@@ -24,7 +24,7 @@ internal readonly record struct TrayVisual(TrayStatus Status,TrayBadge Badge,str
             TrayStatus.Paused=>"paused", _=>"stopped"
         })};
         if(warning) details.Add(tr("trayWarning"));
-        if(pending>0) details.Add(string.Format(tr("pendingTip"),pending));
+        if(pending>0) details.Add(Labels.Format(tr,"pendingTip",pending));
         if(r.Broker) details.Add(tr("broker"));
         if(r.Locked) details.Add(tr("locked"));
         return new(status,badge,string.Join(" · ",details));

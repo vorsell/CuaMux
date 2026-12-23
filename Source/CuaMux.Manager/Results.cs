@@ -93,6 +93,15 @@ internal sealed class Results
 
     private readonly List<Entry> items = [];
     public void Clear()=>items.Clear();
+    public object List(Caller c,long now)=>items.Where(e=>e.Key==c.Key && e.Valid(c,now))
+        .OrderByDescending(e=>e.Used).Select(e=>new {resultId=e.Id,e.Used,characters=e.Total,pageSize=e.Size,
+            pages=Math.Max(1,(e.Total+e.Size-1)/e.Size)}).ToArray();
+    public object Remove(Caller c,string? id,long now)
+    {
+        int removed=items.RemoveAll(e=>e.Key==c.Key && (id==null || e.Id==id && e.Valid(c,now)));
+        Protocol.Require(id==null || removed>0,"RESULT_NOT_FOUND");
+        return new {removed};
+    }
     public void Forget(Caller caller)=>items.RemoveAll(e=>e.Key==caller.Key);
     public bool Contains(Caller caller,string id,long now)=>items.Any(e=>e.Key==caller.Key && e.Id==id && e.Valid(caller,now));
     public void Expire(long now, ResultSettings settings) =>

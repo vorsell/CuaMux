@@ -4,12 +4,14 @@
 
 ## 中文
 
+调整已有分组授权时，面板在 `selection` 上设置 `adjust: true`，保留的组只传 `id` 和 `keep: true`，不得替换作用域或延长时限。后台在提交时检查授权和权限组版本。参见[权限说明](../../Docs/Cn/Permissions.md)。
+
 本目录中的 JSON 使用虚构标识。它们是[离线测试](../../Tests/CuaMux.ProtocolTests/ContractCases.cs)的输入，适合其他语言核对消息格式。离线示例使用模拟执行端。Windows 普通执行端可显式启用，使用同一登录会话的普通权限进程。
 
 | 交互 | 样例 |
 | --- | --- |
 | 协商通道、版本、实例、代次、权限和能力 | [请求](Hello.json) · [成功](Welcome.json) · [主版本冲突](Conflict.json) |
-| 客户端 | [建立身份](ClientOpen.json) · [提交命令](ClientCommand.json) · [预留的控件点击格式](ClientClick.json) |
+| 客户端 | [建立身份](ClientOpen.json) · [提交命令](ClientCommand.json) · [多图批次](ClientBatch.json) · [携审批回执关窗](ClientApprovedClose.json) · [准备关闭后台](ClientStopPlan.json) · [预留的控件点击格式](ClientClick.json) |
 | 内部批次与逐步结果 | [点击后等待](Execute.json) · [点击已投递，等待已取消](Result.json) |
 | 急停来源 | [客户端申请急停](ClientEmergency.json) · [Broker 实体停止信号](StopSignal.json)（仅专用管道，不能作为 RPC 提交） |
 | 独立控制通道 | [取消指定请求](Cancel.json) · [停止](Stop.json) · [停止确认](Stopped.json) |
@@ -60,7 +62,7 @@ cu gui exit             # 仅退出面板
 
 “设置”按组编辑[默认配置](../../Config/Manager.example.json)的用户覆盖。每一项显示本次运行值，悬停可查看保存值和默认值。“应用设置”仅调整本次后台，跳过需重启项。“保存”写入用户文件，供下次启动读取。两者可以先后使用。组重置先填回默认值，保存后移除该组的覆盖。“重新读取”丢弃草稿。急停键可手输或点键盘图标录制，Esc 或失焦取消。录制只改草稿，原组合仍可触发急停。点击“应用设置”后才切换。顶栏始终显示本次配置和监听状态，模拟环境不接管键盘。
 
-在 `Config/Manager.local.json` 可设置以下字段。主题可选 `system`、`light`、`dark`，语言可选 `zh`、`en`。界面的临时选择由 Manager 持有至本实例结束。
+在 `Config/Manager.local.json` 可设置以下字段。主题可选 `system`、`light`、`dark`，`gui.language` 填写[面板语言包](../../Docs/Languages.md)代码。随附 `zh`、`en`，可添加其他语言。界面的临时选择由 Manager 持有至本实例结束。
 
 ```json
 {
@@ -94,8 +96,34 @@ cu status
 - `cu acquire <id> -ProbeMode async` 绑定目标。可选 `sync`、`off`。`cu info` 更新窗口信息，`cu tree` 重新采集，`cu snapshot -Id <id>` 只读历史。用 `cu find -Role Button -Search <pattern> -Regex` 搜索，`cu snapshots` 列出历史，`cu diff -Against <older-id>` 对比当前快照。使用 `-Offset`、`-Count` 续读。
 - `cu shot` 返回内存数据和 `frame.id`，`-Region x,y,w,h` 先裁剪，`-MaxDimension 640` 再等比缩小。`-Save` 写入 `Screenshots/`（可用 `screenshotsDirectory` 更改）。日志独立放在 `Logs/` 的实例子目录中。两项均支持基于项目根目录的相对路径或绝对路径。截图也可指定完整文件路径。已有文件不会被覆盖。
 - 点击必须提供同一次采集的 `-Snapshot` 和 `-Element`，或当前会话的 `-Frame` 及局部像素 `-X`、`-Y`。参见[客户端坐标请求](ClientFrame.json)和[内部控件步骤](DesktopStep.json)。控件令牌和 HWND 只留在执行进程中。刷新树或写入会取消旧控件引用的操作资格。
-- `press`、`type`、`setValue`、`drag`、`scroll` 默认按后台能力处理。只有显式指定 `-Foreground` 的受支持动作才可在目标已获得焦点时发送前台输入。后台失败不会自动切换。`activate`、`move`、`resize`、`minimize`、`maximize`、`restore` 和 `close` 可能改变实际窗口状态。`close` 只发出正常关闭请求。
+- `press`、`type`、`setValue`、`drag`、`scroll` 默认按后台能力处理。只有显式指定 `-Foreground` 的受支持动作才可在目标已获得焦点时发送前台输入。后台失败不会自动切换。`activate`、`moveWindow`、`resize`、`minimize`、`maximize`、`restore` 和 `close` 可能改变实际窗口状态。`close` 只发出正常关闭请求。
 - `dispatch=sent` 表示已投递。不能仅据此推断效果。急停可以阻止后续步骤，已投递的拖拽仍可能完成。`cu release` 结束当前绑定。
+
+#### 0.5.1 命令映射
+
+- `Invoke-CuaMux` 可避开其他模块的 `cu` 别名。`cu identity -ExportTo <新文件>` 显式导出已绑定身份，下一 PowerShell 进程可用 `cu info -IdentityFile <文件>` 续接。文件用当前 Windows 用户的 DPAPI 保护，含敏感身份凭证，仅限自己保管。客户端核对后台实例、Context 和原会话，禁止按名称自行接管。
+- `waitWindow` 接受 `-WindowId`、`-Title` 精确匹配和 `-ProcessId`。`waitFocus`、`waitPointerInside`、`waitChange`、`waitStable` 映射为 `run` 步骤。前台输入自动等焦点，`-WaitForFocus`、`-WaitForPointerInside` 可以组合使用。`-IntervalMs`、`-TimeoutMs` 均为毫秒。画面支持 `-Region x,y,w,h`，稳定次数用 `-Samples`。PowerShell 单条及批次用 `moveWindow`，协议中的 `move` 仍只移动窗口。
+- `find -AutomationId FixtureEdit -Actions set_value,text` 精确匹配控件标识，要求动作列表包含全部指定项。可组合 `-ExactName`、`-ExactValue`、`-Role`、`-Interactive $true`、`-States enabled,focused`。动作列表是应用报告的能力，只读框和禁用按钮仍可能有动作。
+- `find -Search` 默认搜索名称和值。加 `-Field name|value|automationId|actions` 限定字段，如 `cu find -Field actions -Search '^tog' -Regex`。逐项搜索动作，`-CaseSensitive` 控制大小写。`element -Snapshot <id> -Element <id>` 返回详情和祖先 ID，附 `-Field name` 或 `-Field value` 后按 `nextOffset` 续读。`truncated` 标识本地保留上限，`upstreamTruncated` 来自上游。
+- `history -Id <taskId>` 查看当前身份及 Context 的步骤回执，`lastCompleted` 从 0 计。`next=verifyTarget` 时先检查实际效果。历史有界且不包含输入正文，详细任务结果仍受授权期限限制。
+
+#### 0.5.1 P1 常用操作
+
+- `cu help` 和 `cu version` 只查询本机。`cu owner` 显示身份来源和摘要，绑定后列出权限范围内的持有人。`cu doctor` 为被动查询。持有运行管理权时，`cu doctor -Live` 可唤醒执行端并核对窗口目录，`cu config` 显示有效值与来源，隐藏路径。`source` 比较默认、已保存与运行值，显式填写默认值和省略该项等效。
+- `cu reserve` 预留当前 Context，`cu bind -Session <id> -WindowId <id>` 保留编号。`cu rebind -Session <id> -WindowId <新窗口> -ConfirmAction` 要求没有在途及排队任务，成功后使用新会话编号。关闭可用 `cu close -WindowId <id> -ProcessId <pid>` 双重核对。省略时仍核对绑定的原生窗口及进程身份。
+- `cu launch editor -ConfirmAction` 仅限已启动的普通后台、真实执行端和运行管理权。由本机操作人将固定程序登记在 `Config/Applications.local.json`，例如 `{"editor":{"file":"D:/Apps/Editor.exe","arguments":[]}}`。命令只交别名，可附 `-Title` 和 `-TimeoutMs`。只等待新进程自己的普通窗口，不自动绑定。若返回 `started=true`，先核对实际窗口，避免重复启动。
+- `cu shot -Preset small -Format jpeg -Quality 85 -Cursor -Save -PassThru` 同时保存并返回图像。预设 small、medium、large 的最大边为 640、1280、1920，和 `-MaxDimension` 二选一。默认 PNG，最大边 8192，单附件上限 4 MiB。`-AfterShot` 在同一批次末尾增加截图，消耗一步。保存仅限同步，路径后缀须匹配。附图或写盘失败时，应先查 `history`，不能据此重发输入。
+- `-Space screenshot` 使用返回图的像素，必须传有效的 `-Frame`。默认宽松模式下，`window`（外框）、`client`（客户区）、`screen`（虚拟屏幕）和 `normalized`（外框首末像素对应 0 和 1）可独立使用。严格模式要求所有坐标带帧，自定义模式可分别配置。显式传入的帧始终会校验。用 `snapshot`、`find`、`element` 配合 `-Frame` 可查看控件与截图相交的矩形。
+- 截图先获取原始分辨率，`-Region` 在原图内裁剪，再用 `-MaxDimension` 缩小。之前受 Driver 默认缩放影响的大窗口需要重新核对裁剪区域。`frame.imageBounds` 表示原图在窗口内的位置，缺省表示整窗，宽度为 0 表示无法可靠定位。`frameToWindow` 已合并边框与裁剪偏移。横向按 `offsetX + floor((x + 0.5) * scaleX)` 换算到窗口物理像素，纵向同理。精确比例为 `frame.source.width / frame.width` 和 `frame.source.height / frame.height`。按图点击请直接传返回图坐标，无需预先换算。
+- `frameActionable` 只表示回执生成时的资格。为 `false` 时查看 `frameActionableReason`。未知边界（`UNMAPPED_IMAGE_BOUNDS`）不提供映射。采集发生冲突（`FRAME_INVALIDATED_DURING_CAPTURE`）、随后失效（`FRAME_INVALIDATED`）、被替换（`FRAME_REPLACED`）、过期（`FRAME_EXPIRED`）或额度耗尽（`GRANT_EXHAUSTED`）时仍可查看图片。多图逐项查 `captures[].actionable`、`actionableReason` 和 `frameToWindow`，顶层对应最后一张。
+- 审计通过 `Reference` 和 `Step` 关联派发与回执。`Delivery` 是请求的投递模式，`Space` 是坐标系，`Effect` 是执行端提供的效果验证结果。后台投递也可发给当前前台窗口。`Sent` 只确认投递，`Unverified` 需要再观察应用。审计不保存原始指令、输入文本、按键或具体坐标。
+- 指针等待要求鼠标位于未被遮挡的窗口客户区。等待输入期间观测到窗口位置、大小、DPI 或状态变化时，该步会被拒绝，重新核对窗口后再决定是否操作。
+- `find -Node` 的搜索范围包含该节点本身。要观察新状态，请先采集 `tree`，再用返回的快照 ID 查询。比较缓存时，`geometryOnly=true` 表示唯一配对的节点只有位置或尺寸发生变化。在已配对的父控件下优先按角色和唯一 `automationId` 配对，再用角色和名称，最后参考窗口内矩形及相邻控件。重复候选和不完整采集中的增删保留 `ambiguous`。
+- `diff` 的 `changed` 项包含 `matchedBy` 和 `fields`，如 `fields.name.before` 与 `fields.name.after`。长文本仅预览前 256 个 UTF-16 代码单元并标记 `clipped`，按两端的节点 ID 用 `element` 续查。差异和 `automationId` 只能帮助定位，投递仍需有效的快照和节点 ID。
+- `cu movePointer -Foreground -Frame <id> -X 20 -Y 40` 会移动真实指针，须目标在前台且落点未被遮挡。`doubleClick` 单次投递，支持前后台左键。修饰键仅开放 `click -Foreground -Modifiers ctrl` 的坐标左键。其他组合返回 `UNSUPPORTED`。写操作后重新取图。
+- `dropSnapshot -Id <id>`、`clearSnapshots` 默认保护最新快照，显式 `-IncludeCurrent` 才能删除。`desktop.snapshotIdleSeconds` 默认 300 秒，仅回收旧快照，0 关闭过期。`diff -Summary` 只取统计，`diff -Paths` 含比较路径。`results`、`dropResult -Id <id>`、`clearResults` 管理当前身份和 Context 的分页结果。`-Full` 展开本次显示，`-Paged` 保存可分页结果。`result -Id <id> -Page 2 -Offset 0 -Count 80` 只读取第二页的一段，不重新执行任务。
+- `tasks` 列出排队和执行中的任务。`pause -Pending hold|reject|cancel` 分别保留排队、拒绝新增、取消现有积压。`-InFlight step|finish|cancel` 分别在当前步后停、让当前批次完成、请求取消。默认 `hold` 和 `step`。恢复积压输入仍需 `resume -IncludeInput`。急停、过期和撤权始终优先。
+- `standby` 只回收执行端。`stop -WhenNoSessions` 等最后的会话或预留释放，配合 `-IdleSeconds 60` 要求连续一分钟无会话。`stop -Cancel` 撤销计划。`restart -Epoch <当前代次> -ConfirmAction` 重启整个后台，新实例不继承身份、会话、任务或授权。重连时使用 `start -Reset`。
 
 ### 消息与分帧
 
@@ -146,6 +174,7 @@ The JSON files use synthetic identifiers. They are fixtures for the [offline tes
 - Offline status checks do not launch a server. The first window query or acquisition starts the mock executor. Explicitly queued commands survive client disconnects. Use `cu task -Id $id -Cancel` in the same context to cancel remaining steps. Previously sent input cannot be undone. An emergency stop blocks dispatch until an authorized resume with the current stop epoch.
 
 - [Hello](Hello.json), [welcome](Welcome.json) and [version conflict](Conflict.json) illustrate negotiation. Each pipe starts with its own handshake. A major mismatch fails. Peers negotiate the lower minor version.
+- Client commands include [a multi-image batch](ClientBatch.json), [resubmission after approval](ClientApprovedClose.json) and [a shutdown plan](ClientStopPlan.json). Replace the example ticket with the ID for the same approved operation.
 - [Client click](ClientClick.json) is a draft client contract. The [execution request](Execute.json) and [per-step result](Result.json) are internal. A separate control pipe carries [cancel](Cancel.json), [stop](Stop.json) and [acknowledgement](Stopped.json).
 - The JSON-RPC 2.0 profile uses string IDs and object parameters. It excludes notifications and RPC batch arrays. The authenticated channel determines allowed methods. Each execution carries up to 32 steps, with up to 8 requests in flight.
 - A four-byte unsigned big-endian length counts the type byte and payload. Type 1 carries up to 256 KiB of UTF-8 JSON. Type 2 carries binary data. One optional attachment of up to 4 MiB follows its response in consecutive 64 KiB chunks, with a shorter last chunk if needed. Read exactly `byteLength` bytes before the next JSON frame.
@@ -154,7 +183,7 @@ The JSON files use synthetic identifiers. They are fixtures for the [offline tes
 
 ### Panel and tray
 
-Use `cu start -Gui window` to open the panel, `tray` for a tray icon, or `off` (default) for on-demand use. Use `cu gui status`, `cu gui show` or `cu gui requests -Id <id>` on a running instance. Double-click the icon to open it. Alt+1 through Alt+4 select a page. Esc and the close button hide the window. Runtime managers can use `cu gui hide`, `cu gui restart` and `cu gui exit` without ending the Manager. Change language and theme in the sidebar. The [sample settings](#面板与托盘) apply at startup.
+Use `cu start -Gui window` to open the panel, `tray` for a tray icon, or `off` (default) for on-demand use. Use `cu gui status`, `cu gui show` or `cu gui requests -Id <id>` on a running instance. Double-click the icon to open it. Alt+1 through Alt+4 select a page. Esc and the close button hide the window. Runtime managers can use `cu gui hide`, `cu gui restart` and `cu gui exit` without ending the Manager. Change language and theme in the sidebar. The [sample settings](#面板与托盘) apply at startup. Set `gui.language` to a [language pack code](../../Docs/Languages.md#english). The bundled codes are `zh` and `en`.
 
 The tray shows standby (gray), idle (blue), connected or executing (green), paused (amber), or emergency stop (red). Warnings take precedence over pending reviews and the broker badge. Hover to see concurrent states.
 
@@ -162,7 +191,7 @@ In **Runtime**, **Restart panel** keeps sessions, requests, preferences and time
 
 The Manager host plays four marimba cues even when the panel is closed. Set `sounds.enabled` to `false` to mute automatic cues. The four play buttons in **Notifications and sounds** preview clips without firing events or changing settings. Explicit previews ignore the automatic sound and quiet preferences. A real stop or recovery cue takes priority. Use `approvalNotification.sound` for pending reviews and `sounds.emergencyStop`, `sounds.resume`, or `sounds.warning` for the other cues. Ordinary pause and resume are silent. The default `sounds.respectQuiet` uses the Windows shell notification state, which may differ from Do Not Disturb policy.
 
-A pending review can start a temporary notification process even with startup set to `off`. The review cue and silent Windows banner share a 10-second minimum interval by default. Opening a notification only displays current requests. If Windows silences the banner, double-click the tray icon to see pending reviews. Only the dedicated panel connection accepts [user decisions](PanelAction.json). Clients with `Gui` permission can read a scoped `cu gui view`. Each command still runs under its original identity.
+A pending review can start a temporary notification process even with startup set to `off`. The review cue and silent Windows banner share a 10-second minimum interval by default. Opening a notification only displays current requests. If Windows silences the banner, double-click the tray icon to see pending reviews. Only the dedicated panel connection accepts [user decisions](PanelAction.json). When editing a grouped grant, the panel sends `adjust: true` in `selection`. Each retained group supplies only `id` and `keep: true` to preserve its scope and deadline. The Manager checks the grant and group revisions on submission. See [permissions](../../Docs/En/Permissions.md). Clients with `Gui` permission can read a scoped `cu gui view`. Each command still runs under its original identity.
 
 In **Runtime**, enter 0 to request immediate shutdown with confirmation. A positive delay schedules a countdown or a period of continuous inactivity. Restart ignores the delay.
 
@@ -179,6 +208,25 @@ The default installation uses synthetic windows. To opt into real desktop action
 Run `cu windows`, check the PID and privilege, then use `cu acquire <id>`. The client receives opaque references. Use `cu tree` for a new tree, `cu find` for search, `cu snapshot -Id <id>` for cached reads and `cu diff -Against <id>` for comparisons. `cu shot` returns an in-memory image. `-Save` optionally takes a file path. Cropped coordinates refer to the returned image. See [frame clicks](ClientFrame.json) and [internal element operations](DesktopStep.json).
 
 Background input never falls back to foreground automatically. Explicit foreground input requires focus. A sent action can have an unverified effect. Emergency stop blocks later steps, but an already submitted drag may finish. Release the binding with `cu release`.
+
+In 0.5.1, use `Invoke-CuaMux` to avoid alias collisions. Explicit `identity -ExportTo <new-file>` and `info -IdentityFile <file>` resume the original binding. Protect the file as a credential. Its DPAPI protection is scoped to the Windows user. The client checks the instance, context and session.
+
+`waitWindow` matches an exact title, window ID or PID. `waitFocus`, `waitPointerInside`, `waitChange` and `waitStable` are read-only steps. Use `-TimeoutMs` and `-IntervalMs` in milliseconds. Combine `-WaitForFocus` and `-WaitForPointerInside` before input. The PowerShell action `moveWindow` maps to wire action `move`. Filter `find` by exact name, value, role, interactivity and states. `cu find -AutomationId FixtureEdit -Actions set_value,text` requires an exact ID and all listed actions. Reported actions can include unavailable operations. By default `-Search` checks names and values. Limit it to one field with `-Field name|value|automationId|actions`, for example `cu find -Field actions -Search '^tog' -Regex`. Use `-CaseSensitive` for case-sensitive matches. Use `element -Field value` with `nextOffset` to read retained text. `history -Id <taskId>` returns scoped, zero-based receipts without target content. Verify unknown outcomes before any further input.
+
+Cached `diff` matches siblings by role and unique automation ID, then by role and name. A unique window-relative rectangle plus an established neighbor can suggest a rename. Check `matchedBy` and `fields` on a changed row, such as `fields.name.before` and `fields.name.after`. Long text previews have a 256 UTF-16 unit limit and a `clipped` flag. Use the snapshot and node IDs with `element` for details. Ambiguous matches and additions or removals with incomplete coverage stay `ambiguous`. Always use current references for input.
+
+#### 0.5.1 P1 commands
+
+- `help` and `version` work locally. `owner` gives the identity source and digest. With runtime rights, `doctor -Live` may wake the executor and `config` shows effective settings with paths redacted.
+- `reserve` and `bind -Session <id> -WindowId <id>` keep the reservation ID. `rebind` requires the original session, a new window ID, and `-ConfirmAction`. Use the new session ID. Pin a close with `-WindowId` and `-ProcessId`.
+- Local operators can map an alias to a fixed executable in `Config/Applications.local.json`, for example `{"editor":{"file":"D:/Apps/Editor.exe","arguments":[]}}`. With runtime rights and a live driver, `launch editor -ConfirmAction` waits for a unique standard window in that new PID. Verify any unconfirmed start before retrying.
+- `shot` defaults to PNG in memory. `-Preset small|medium|large` caps the long edge at 640, 1280 or 1920. JPEG quality defaults to 85. Use `-Cursor` for the current pointer or `-Save -PassThru` for both outputs. `-AfterShot` appends a capture to the batch. An image failure does not undo input.
+- `-Space screenshot` requires a current `-Frame`. Loose mode also accepts `window`, `client`, `screen` and `normalized` without a frame. Strict mode requires one for all coordinates. Custom mode configures each space separately. An explicit frame is always checked. Pass `-Frame` to `find`, `element` or `snapshot` for clipped image bounds. Use `movePointer -Foreground` for the physical pointer, `doubleClick` for one native call and `click -Foreground -Modifiers ctrl` for a modified left click.
+- Capture requests native pixels, then crops `-Region` before resizing. Recheck old regions on large windows previously scaled by Driver. `frame.imageBounds` locates the native bitmap inside the window. Omitted bounds mean the whole window. Zero width means an unknown origin. `frameToWindow` includes both the border and the crop. Compute window X as `offsetX + floor((x + 0.5) * scaleX)`, likewise for Y. Exact scales are `frame.source.width / frame.width` and `frame.source.height / frame.height`. For screenshot clicks, pass the displayed pixel directly.
+- `frameActionable` applies at receipt time. When false, check `frameActionableReason`. Unknown bounds (`UNMAPPED_IMAGE_BOUNDS`) omit the mapping. Capture conflicts, invalidation, replacement, expiry and exhausted grants also block input. For batches inspect each entry in `captures` for `actionable`, `actionableReason` and `frameToWindow`. Top-level fields describe the last capture.
+- Join audit events on `Reference` and `Step`. `Delivery` describes the requested input route independently of focus. `Space` records the coordinate system. `Effect` reports available verification. `Sent` alone cannot confirm an application response. Raw commands, typed text, keys and coordinates stay out of the audit.
+- `dropSnapshot` and `clearSnapshots` protect the current tree unless `-IncludeCurrent` is set. Historical snapshots expire after 300 idle seconds by default. `diff -Summary` returns counts, `-Paths` includes paths. Manage paged output with `results`, `dropResult` and `clearResults`. `-Full` affects display only. `-Paged` stores the result, and `result` reads it without replay.
+- `tasks` lists pending and running jobs. `pause -Pending hold|reject|cancel -InFlight step|finish|cancel` defaults to hold and step. Stop and authorization checks still apply. `stop -WhenNoSessions` supports an additional `-IdleSeconds` delay. `restart -Epoch <epoch> -ConfirmAction` checks runtime rights and starts a fresh instance. Reconnect with `start -Reset`.
 
 ### Elevated broker
 

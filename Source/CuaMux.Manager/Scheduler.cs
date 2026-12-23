@@ -10,6 +10,7 @@ internal sealed class Job(Binding binding, ClientCommand request, ClientStep[] s
     public ClientCommand Request => request;
     public ClientStep[] Steps => steps;
     public int Epoch => epoch;
+    public Ticket? DecisionTicket {get;init;}
     public Ticket? Grant {get;init;}
     public int Version { get; } = binding.Caller.Actor.Access.Version;
     public bool Foreground { get; } = steps.Any(s => s.Foreground || s.Action is ActionKind.Activate or
@@ -19,16 +20,21 @@ internal sealed class Job(Binding binding, ClientCommand request, ClientStep[] s
     public bool Restricted { get; } = steps.Any(s => s.Writes || s.Action is ActionKind.Tree or ActionKind.Probe);
     public long Until { get; } = now + ttl;
     public Deadline Budget { get; } = request.Queue ? Deadline.ForQueue(ttl) : new Deadline(ttl);
-    public bool Held { get; set; }
+    public long Accepted { get; } = now;
+    public List<StepResult> Receipts { get; } = [];
+    public HashSet<PauseState> Holds {get;}=[];
+    public HashSet<PauseState> Allowed {get;}=[];
+    public bool Held=>Holds.Count!=0;
     public int Submitted {get;set;}
     public bool Wrote { get; set; }
+    public bool Writing { get; set; }
     public string? CancelReason { get; set; }
     public CancellationTokenSource Cancel { get; } = new();
     public TaskCompletionSource<Packet> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
 // All state transitions run under the manager lock. No lock spans an actual executor await.
-internal sealed class Scheduler
+internal sealed partial class Scheduler
 {
     private readonly List<Job> pending = [];
     private readonly HashSet<Job> active = [];
@@ -36,8 +42,9 @@ internal sealed class Scheduler
     private readonly Dictionary<string, (Caller Owner, long At, Packet Result, Ticket? Grant)> done = [];
     public bool Busy => active.Count + pending.Count > 0;
     public int Active => active.Count;
+    public bool Writing(string window) => active.Any(job=>job.Writing && job.Binding.Window==window);
     public int Pending => pending.Count;
-    public bool Paused { get; private set; }
+    public bool Paused=>global.Paused;
     public bool Stopped { get; private set; }
     public bool Locked { get; private set; }
     public int Epoch { get; private set; }
@@ -50,6 +57,8 @@ internal sealed class Scheduler
         if (job.Until <= now || job.Budget.RemainingMs == 0) return "DEADLINE_EXPIRED";
         if (!registry.Live(job.Binding, now)) return "SESSION_EXPIRED";
         if (generation != job.Binding.Generation) return "STALE_TARGET";
+        if(job.DecisionTicket is {} approval && (approval.State!=Decision.Active || approval.Until<=now))
+            return "APPROVAL_INVALID";
         if(job.Grant is {} t && (job.Binding.Grant!=t || t.State!=Decision.Active || now>=t.Until))
             return "GRANT_EXPIRED";
         if (job.Binding.Caller.Actor.Access.Version != job.Version) return "ACCESS_CHANGED";
@@ -60,11 +69,12 @@ internal sealed class Scheduler
     {
         Protocol.Require(!Stopped && !Locked, "STOPPED");
         var b = job.Binding;
+        Protocol.Require(!global.Reject && !b.RejectNew,"PAUSED");
         if (job.Restricted && chains.TryGetValue(b.Window, out var chain) && chain.Until > now &&
             chain.Actor != b.Caller.Id) throw new ProtocolException("CHAIN_BUSY");
         Protocol.Require(active.Count + pending.Count < cfg.MaxTotal &&
             pending.Concat(active).Count(x => x.Binding == b) < cfg.MaxPerSession, "QUEUE_FULL");
-        if (job.Input && (Paused || b.Paused)) job.Held = true;
+        if(job.Input) foreach(var source in b.Restrictions.Append(global).Where(x=>x.Paused)) job.Holds.Add(source);
         if (!job.Request.Queue)
             Protocol.Require(!Paused && !b.Paused && !Blocked(job, pending), "BUSY");
         pending.Add(job);
@@ -117,6 +127,7 @@ internal sealed class Scheduler
             done[job.Id] = (job.Binding.Caller, now, packet, job.Grant);
             bytes += size;
         }
+        Remember(job,packet.Reply.Code,now);
         job.Completion.TrySetResult(packet);
         job.Cancel.Dispose();
     }
@@ -161,6 +172,7 @@ internal sealed class Scheduler
 
     public void Sweep(Registry registry, string? generation, long now, Settings cfg, Action<Job, string> failed)
     {
+        PruneHistory(now,cfg.Queue.ResultSeconds);
         foreach (var (window, chain) in chains.ToArray())
             if (chain.Until <= now) chains.Remove(window);
         foreach (var (id, record) in done.ToArray())
@@ -180,14 +192,6 @@ internal sealed class Scheduler
                 Finish(job, Packet.Fail(error), now, cfg);
             }
         }
-    }
-
-    public void Pause(bool paused, bool includeInput, Binding? session = null)
-    {
-        if (session == null) Paused = paused;
-        else session.Paused = paused;
-        foreach (var job in pending.Where(j => session == null || j.Binding == session))
-            if (job.Input && (paused || includeInput)) job.Held = paused;
     }
 
     public void Boundary(bool emergency, bool locked)

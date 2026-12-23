@@ -12,23 +12,65 @@ internal sealed class Actor(string owner)
 {
     public string Id { get; } = Protocol.NewId();
     public string Owner { get; } = owner;
+    public int ConnectionVersion {get;set;}
     public string? Name { get; set; }
     public Assignment Access { get; set; } = new(Rights.None, null, 0, 0);
     public long Seen { get; set; }
     public long LastActivity { get; set; }
+    // A key has exactly one owner. Resolve templates only when replacing the grant.
+    // Renewal preserves order, so the index always reads the current expiry from Items.
+    private Dictionary<string,int>? itemIndex;
+    public GrantedItem[] Items {get;private set;}=[];
+    public string? Profile {get;private set;}
+    public bool Assigned=>Access.Rights!=Rights.None || Items.Length>0;
+    private GrantedItem? Find(string key,long now)
+    {
+        if(itemIndex==null || !itemIndex.TryGetValue(key,out int index)) return null;
+        var item=Items[index];
+        return item.Until>now?item:null;
+    }
+    public bool HasItem(string key,long now,string? session=null)=>Find(key,now) is {} item &&
+        (item.Session==null || item.Session==session);
+    public bool Any(Rights right,long now)=>Items.Length==0 ? Has(right,now,Access.Session) :
+        Find(right.ToString(),now)!=null;
+    public void ReplaceItems(GrantedItem[] items,string? profile)
+    {
+        Dictionary<string,int>? index=null;
+        if(items.Length>0)
+        {
+            index=new(items.Length,StringComparer.Ordinal);
+            for(int i=0;i<items.Length;i++) Protocol.Require(index.TryAdd(items[i].Key,i),"INVALID_GROUPS");
+        }
+        itemIndex=index;
+        Items=items;
+        Profile=items.Length==0?null:profile;
+        Rights rights=Rights.None;
+        foreach(var item in items)
+            if(Enum.TryParse<Rights>(item.Key,out var r)) rights|=r;
+        var scopes=items.Select(x=>x.Session).Distinct().ToArray();
+        Access=new(rights,scopes.Length==1?scopes[0]:null,items.Length>0?items.Max(x=>x.Until):0,checked(Access.Version+1));
+        Automatic=false;
+        BlockAuto=true;
+    }
+    public void RenewAutomatic(long until)
+    {
+        if(Items.Length!=0) Items=Items.Select(x=>x with {Until=until}).ToArray();
+        Access=Access with {Until=until};
+    }
+    public PauseState Individual {get;}=new();
     public bool Automatic { get; set; }
     public bool BlockAuto { get; set; }
     public Ticket? ReviewDelegation { get; set; }
     public bool Reviews(long now,string? scope,bool any=false)
     {
-        if(Has(Rights.Review,now,any?Access.Session:scope)) return true;
+        if(any?Any(Rights.Review,now):Has(Rights.Review,now,scope)) return true;
         return ReviewDelegation is {State:Decision.Active} t && t.Until>now &&
             (any || t.ManagedSession==null || t.ManagedSession==scope);
     }
     public NoticeMode? Notification { get; set; }
     public bool Notified { get; set; }
     public bool Has(Rights right, long now, string? session = null) =>
-        Access.Until > now && (Access.Session == null || Access.Session == session) &&
+        Items.Length!=0 ? HasItem(right.ToString(),now,session) : Access.Until > now && (Access.Session == null || Access.Session == session) &&
         Access.Rights.HasFlag(right);
 }
 
@@ -37,14 +79,15 @@ public sealed class Caller
     internal Actor Actor { get; }
     internal string Context { get; }
     internal bool InspectOnly { get; init; }
-    internal Caller(Actor actor, string context) => (Actor, Context) = (actor, context);
+    internal int ConnectionVersion {get;}
+    internal Caller(Actor actor,string context)=>(Actor,Context,ConnectionVersion)=(actor,context,actor.ConnectionVersion);
     public string Id => Actor.Id;
     internal (string, string) Key => (Id, Context);
 }
 
-internal sealed class Binding(Caller caller, string target, string generation, long now, int seconds)
+internal sealed class Binding(Caller caller, string target, string generation, long now, int seconds,string? reserved=null)
 {
-    public string Id { get; } = Protocol.NewId();
+    public string Id { get; } = reserved??Protocol.NewId();
     public Caller Caller { get; } = caller;
     public string Window { get; } = target;
     public string Generation { get; } = generation;
@@ -55,7 +98,18 @@ internal sealed class Binding(Caller caller, string target, string generation, l
     public WindowInfo? Details { get; set; }
     public AxSummary? Accessibility { get; set; }
     public FrameInfo? Frame { get; set; }
-    public bool Paused { get; set; }
+    public long FrameUntil {get;set;}=long.MaxValue;
+    public long FrameRevision { get; private set; }
+    public void InvalidateFrame()
+    {
+        Frame=null;
+        FrameRevision++;
+    }
+    public PauseState Managed {get;}=new();
+    public PauseState Self {get;}=new();
+    public IEnumerable<PauseState> Restrictions=>[Managed,Self,Caller.Actor.Individual];
+    public bool Paused=>Restrictions.Any(x=>x.Paused);
+    public bool RejectNew=>Restrictions.Any(x=>x.Reject);
     public bool Elevated { get; set; }
     public string? Match { get; set; }
     public Ticket? Grant { get; set; }
@@ -73,14 +127,16 @@ internal sealed class Binding(Caller caller, string target, string generation, l
 }
 
 // Called under the manager lock. A label is never consulted when granting access.
-internal sealed class Registry
+internal sealed partial class Registry
 {
     private readonly Dictionary<string, Actor> actors = [];
     private readonly Dictionary<(string, string), Binding> sessions = [];
     private bool assigned;
+    public Rights Enabled {get;set;}=~Rights.None;
     public IEnumerable<Binding> Sessions => sessions.Values;
     public IEnumerable<Actor> Actors => actors.Values;
-    public int Count => sessions.Count;
+    public int Count => sessions.Count+reservations.Count;
+    public bool Bound(Func<string,bool> included)=>sessions.Keys.Concat(reservations.Keys).Any(k=>included(k.Item1));
 
     public (Caller Caller, ClientReady Ready) Open(ClientOpen open, long now)
     {
@@ -105,13 +161,39 @@ internal sealed class Registry
         return (new(actor, open.Context), new(actor.Id, fresh));
     }
 
-    public bool First(Actor actor, bool enabled, long now=0, ManagementSettings? policy=null, bool takeover=false)
+    public (Caller Caller,ClientReady Ready) Rotate(Caller caller)
     {
-        if ((!takeover && assigned) || !enabled || actor.BlockAuto || actor.Access.Rights!=Rights.None) return false;
+        var actor=caller.Actor;
+        string prior=actors.Single(x=>x.Value==actor).Key;
+        string next=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        actors.Add(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(next))),actor);
+        actors.Remove(prior);
+        actor.ConnectionVersion++;
+        return (new(actor,caller.Context),new(actor.Id,next));
+    }
+
+    public bool First(Actor actor, bool enabled, long now=0, ManagementSettings? policy=null, bool takeover=false,
+        GroupDocument? groups=null)
+    {
+        if ((!takeover && assigned) || !enabled || actor.BlockAuto || actor.Assigned) return false;
         policy??=new();
+        long until=policy.LeaseSeconds==0?long.MaxValue:now+policy.LeaseSeconds*1000L;
+        GrantedItem[]? items=null;
+        if(groups?.InitialProfile is {} id)
+        {
+            var profile=groups.Profiles.FirstOrDefault(p=>p.Id==id);
+            if(profile==null) return false;
+            // Automatic assignments never union a custom selection with the legacy defaults.
+            items=groups.Groups.Where(g=>profile.Members.Contains(g.Id)).SelectMany(g=>g.Members
+                .Where(k=>k switch {"Stop"=>policy.AllowStop,"Resume"=>policy.AllowResume,
+                    "Review"=>policy.InitialReviewer,_=>true})
+                .Select(k=>new GrantedItem(k,g.Id,null,until))).ToArray();
+            if(items.Length==0 || takeover && !items.Any(i=>i.Key=="Runtime")) return false;
+        }
+        else if(!Enabled.HasFlag(Rights.Runtime)) return false;
         var owner=Actors.FirstOrDefault(a=>a.Has(Rights.Runtime,now));
-        if(policy.ExclusiveSessions && Actors.Any(a=>a!=owner && a.Access.Until>now &&
-            a.Access.Rights.HasFlag(Rights.Sessions))) return false;
+        if(policy.ExclusiveSessions && (items?.Any(i=>i.Key=="Sessions")??true) &&
+            Actors.Any(a=>a!=owner && a.Any(Rights.Sessions,now))) return false;
         if(owner!=null)
         {
             if(!takeover || !owner.Automatic || policy.TakeoverIdleSeconds==0 ||
@@ -122,7 +204,12 @@ internal sealed class Registry
         if(policy.AllowStop) rights|=Rights.Stop;
         if(policy.AllowResume) rights|=Rights.Resume;
         if(policy.InitialReviewer) rights|=Rights.Review;
-        Assign(actor,rights,null,policy.LeaseSeconds==0?long.MaxValue:now+policy.LeaseSeconds*1000L);
+        if(items==null) Assign(actor,rights & Enabled,null,until);
+        else
+        {
+            actor.ReplaceItems(items,groups!.InitialProfile);
+            assigned=true;
+        }
         actor.Automatic=true;
         actor.LastActivity=now;
         return true;
@@ -132,14 +219,15 @@ internal sealed class Registry
     {
         actor.LastActivity=now;
         if(actor.Automatic && policy.RenewOnActivity && policy.LeaseSeconds>0 && actor.Access.Until>now)
-            actor.Access=actor.Access with {Until=now+policy.LeaseSeconds*1000L};
+            actor.RenewAutomatic(now+policy.LeaseSeconds*1000L);
     }
 
-    public bool Conflicts(Actor actor,string? scope,long now)=>Actors.Any(a=>a!=actor && a.Access.Until>now &&
-        a.Access.Rights.HasFlag(Rights.Sessions) && (scope==null || a.Access.Session==null || a.Access.Session==scope));
+    public bool Conflicts(Actor actor,string? scope,long now)=>Actors.Any(a=>a!=actor &&
+        (scope==null ? a.Any(Rights.Sessions,now) : a.Has(Rights.Sessions,now,scope)));
 
     public void Assign(Actor actor, Rights rights, string? session, long until)
     {
+        Protocol.Require((rights & ~Enabled)==0,"PERMISSION_DISABLED");
         if (rights.HasFlag(Rights.Runtime))
         {
             Protocol.Require(session == null && !Actors.Any(a => a != actor && a.Access.Rights.HasFlag(Rights.Runtime)),
@@ -147,14 +235,18 @@ internal sealed class Registry
             assigned = true;
         }
         if (session != null) Protocol.Require(Sessions.Any(x => x.Id == session), "SESSION_EXPIRED");
+        if(actor.Items.Length!=0) actor.ReplaceItems([],null);
         actor.Automatic=false;
         actor.BlockAuto=rights==Rights.None;
-        actor.Access = new(rights, session, until, checked(actor.Access.Version + 1));
+        actor.Access = rights==Rights.None
+            ? new(Rights.None,null,0,checked(actor.Access.Version+1))
+            : new(rights,session,until,checked(actor.Access.Version+1));
     }
 
     public Binding Acquire(Caller caller, string window, string generation, long now, int seconds)
     {
-        Protocol.Require(sessions.Count < 512, "SESSION_LIMIT");
+        Protocol.Require(Count < 512, "SESSION_LIMIT");
+        Protocol.Require(!reservations.ContainsKey(caller.Key),"CONTEXT_BUSY");
         var s = new Binding(caller, window, generation, now, seconds);
         Protocol.Require(sessions.TryAdd(caller.Key, s), "CONTEXT_BUSY");
         return s;
@@ -174,9 +266,11 @@ internal sealed class Registry
     public void Remove(Binding s) => sessions.Remove(s.Caller.Key);
     public void Sweep(long now)
     {
+        foreach(var r in reservations.Values.Where(r=>r.Expires<=now).ToArray()) reservations.Remove(r.Caller.Key);
         foreach (var a in actors.Values)
-            if (a.Access.Rights != Rights.None && a.Access.Until <= now) Assign(a, Rights.None, null, 0);
-        foreach (var entry in actors.Where(p => p.Value.Seen + 86400000 < now && p.Value.Access.Rights == Rights.None &&
-            !p.Value.Reviews(now,null,true) && !Sessions.Any(x => x.Caller.Actor == p.Value)).ToArray()) actors.Remove(entry.Key);
+            if(a.Items.Any(x=>x.Until<=now)) a.ReplaceItems(a.Items.Where(x=>x.Until>now).ToArray(),a.Profile);
+            else if (a.Access.Rights != Rights.None && a.Access.Until <= now) Assign(a, Rights.None, null, 0);
+        foreach (var entry in actors.Where(p => p.Value.Seen + 86400000 < now && !p.Value.Assigned &&
+            !p.Value.Reviews(now,null,true) && !Sessions.Any(x => x.Caller.Actor == p.Value) && !reservations.Values.Any(r=>r.Caller.Actor==p.Value)).ToArray()) actors.Remove(entry.Key);
     }
 }

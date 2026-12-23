@@ -14,13 +14,13 @@ internal sealed partial class MainWindow
         return form;
     }
     // Snapshot the action before opening the modal loop. No implicit approval on Enter.
-    private bool Confirm(string action)
+    private bool Confirm(string action,string? extra=null)
     {
         bool restart=action=="restartManager";
         bool preferCancel=restart || action is "recover" or "quit";
         using var dialog=Dialog(action,restart?184:158,restart?504:464);
         var body=d.Stack(-100,46);
-        var message=d.Label("Question",T(action+"Ask"));
+        var message=d.Label("Question",extra??T(action+"Ask"));
         message.AutoEllipsis=false;
         body.Controls.Add(message);
         var cancel=d.Button("Cancel",T("cancel"),()=>dialog.DialogResult=DialogResult.Cancel,100);
@@ -100,62 +100,4 @@ internal sealed partial class MainWindow
         Presence();
     }
 
-    private void Grant()
-    {
-        if(Actor is not {} actor)return;
-        using var dialog=Dialog("grant",478);
-        var body=d.Stack(34,28,34,34,46,36,34,40,43,-100,45);
-        dialog.Controls.Add(body);
-        body.Controls.Add(d.Label("ActorName",actor.Name,d.Strong));
-        body.Controls.Add(d.Label("ActorId",T("clientId")+"   "+actor.Id));
-        body.Controls.Add(d.Label("TrustHint",T("trustTip"),d.Small,d.Hint));
-        body.Controls.Add(d.Label("ScopeLabel",T("scope"),d.Strong));
-        var rows=latest!.View.Sessions;
-        var scopes=new[]{T("global")}.Concat(rows.Select(s=>s.Owner+" / "+s.Context+" · "+s.Id[..8])).ToArray();
-        Action refresh=()=>{};
-        var scope=d.Combo("scope",548,scopes,0,_=>refresh());
-        body.Controls.Add(d.Bar(scope));
-        var choices=new[]{"Read","Sessions","Runtime","Review","Stop","Resume","Gui"}.Select(k=>Choice(k)).ToArray();
-        body.Controls.Add(d.Bar(choices[..4]));
-        body.Controls.Add(d.Bar(choices[4..]));
-        var duration=d.Number("duration",1800);
-        var forever=Choice("forever");
-        forever.CheckedChanged+=(_,_)=>duration.Enabled=!forever.Checked;
-        var label=d.Label("DurationLabel",T("duration"));
-        label.Dock=DockStyle.None;label.Size=new(d.U(165),d.U(38));
-        body.Controls.Add(d.Bar(label,duration,forever));
-        var conflict=d.Label("Conflict","",d.Small,d.Hint);
-        body.Controls.Add(conflict);
-        body.Controls.Add(d.Label("RightsHint",T("grantTip"),d.Small,d.Hint));
-        body.Controls.Add(Actions(dialog,out var ok));
-        string? Scope()=>scope.CommittedIndex==0?null:rows[scope.CommittedIndex-1].Id;
-        refresh=()=>
-        {
-            var selected=Scope();
-            var list=latest.View.Actors;
-            var unavailable=new List<string>();
-            foreach(var c in choices)
-            {
-                bool busy=c.Name switch
-                {
-                    "Runtime"=>selected!=null || list.Any(a=>a.Rights.Contains("Runtime")),
-                    "Sessions"=>R.Exclusive && list.Any(a=>a.Rights.Contains("Sessions") &&
-                        (a.Session==null || selected==null || a.Session==selected)),
-                    "Stop" or "Resume"=>selected!=null,
-                    _=>false
-                };
-                c.Enabled=!busy;
-                if(busy) unavailable.Add(T(c.Name));
-            }
-            conflict.Text=unavailable.Count==0?T(R.Exclusive?"exclusive":"shared"):
-                T("inUse")+"   "+string.Join(" / ",unavailable);
-            ok.Enabled=choices.Any(c=>c.Enabled && c.Checked);
-        };
-        foreach(var c in choices)c.CheckedChanged+=(_,_)=>refresh();
-        refresh();
-        if(dialog.ShowDialog(this)==DialogResult.OK && !ending)
-            Send(new(PanelAction.Grant,actor.Id,actor.Version,Scope(),forever.Checked?null:(int)duration.Value,
-                Rights:choices.Where(c=>c.Enabled && c.Checked).Select(c=>c.Name).ToArray()));
-        Presence();
-    }
 }

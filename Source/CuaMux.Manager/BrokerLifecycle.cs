@@ -149,7 +149,7 @@ public sealed partial class Coordinator
         trees.Forget(b);
         b.Snapshot=null;
         b.Tree=null;
-        b.Frame=null;
+        b.InvalidateFrame();
         b.Accessibility=null;
         queue.ForgetGrant(t);
         cache.Forget(b.Caller);

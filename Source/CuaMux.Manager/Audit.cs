@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CuaMux.Contracts;
 
 namespace CuaMux.Manager;
@@ -6,7 +7,26 @@ namespace CuaMux.Manager;
 // Only server-generated identifiers and allowlisted operation names enter the journal.
 public sealed record AuditEvent(long At, string Action, string Outcome, string? Actor = null,
     string? Session = null, string? Reference = null, int? Step = null, string? Source = null,
-    string? Generation = null);
+    string? Generation = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Delivery = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Space = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Effect = null)
+{
+    // This describes the request handed to the executor, not the actual desktop focus.
+    internal static AuditEvent Dispatching(long at,ClientStep step,string actor,string session,string job,int index,string generation)
+    {
+        bool input=step.Action is ActionKind.Click or ActionKind.DoubleClick or ActionKind.Drag or ActionKind.Scroll
+            or ActionKind.Press or ActionKind.Type or ActionKind.SetValue or ActionKind.MovePointer;
+        string? space=step.Coordinate ? step.Space switch
+        {
+            null or "screenshot" => "screenshot",
+            "client" or "window" or "screen" or "normalized" => step.Space,
+            _ => null
+        } : null;
+        return new(at,step.Action.ToString(),"Dispatching",actor,session,job,index,Generation:generation,
+            Delivery:input ? step.Foreground ? "foreground" : "background" : null,Space:space);
+    }
+}
 public interface IAudit
 {
     bool Healthy { get; }

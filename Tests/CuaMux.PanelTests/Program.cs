@@ -6,7 +6,7 @@ using CuaMux.Panel;
 
 namespace CuaMux.PanelTests;
 
-// No form, shell calls, user settings, sound device, driver, or real window.
+// Default checks use no forms or physical devices. Desktop controls are opt-in.
 internal static class Program
 {
     private static void Check(bool condition,string name)
@@ -179,15 +179,62 @@ internal static class Program
             MainWindow.Chord(Keys.A,false)==null && MainWindow.Chord(Keys.F8,false)=="F8","Shortcut grammar");
     }
 
+    private static void Localization()
+    {
+        var catalog=LanguageCatalog.Load(Path.Combine(AppContext.BaseDirectory,"Languages"));
+        Check(catalog.Issues.Count==0,string.Join(Environment.NewLine,catalog.Issues));
+        var keys=Labels.ResourceKeys("en").ToHashSet();
+        Check(catalog.Codes.Contains("zh") && catalog.Codes.Contains("en") &&
+            new[]{"languageName","ActorList","SessionList","RequestList","gridExit"}.All(keys.Contains),
+            "Missing bundled language or accessibility name");
+        using var stream=typeof(Settings).Assembly.GetManifestResourceStream("SettingsCatalog.json")!;
+        using var document=System.Text.Json.JsonDocument.Parse(stream);
+        foreach(var field in document.RootElement.EnumerateArray())
+        {
+            string key=field.GetProperty("key").GetString()!;
+            foreach(var label in new[]{"opt."+key,"desc."+key,"group."+field.GetProperty("group"),"tab."+field.GetProperty("tab"),"category."+field.GetProperty("category")})
+                Check(keys.Contains(label),"Missing label "+label);
+        }
+        foreach(var action in Enum.GetNames<ActionKind>())
+            Check(keys.Contains("rule."+System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(action)),"Missing action "+action);
+        var draft=new SettingsDraft();
+        var first=new SettingInfo("idleSeconds","services",SettingKind.Number,SettingEffect.Live,"60","60","60",Min:1,Max:2592000,Tab:"general");
+        var second=new SettingInfo("batch.maxSteps","batch",SettingKind.Number,SettingEffect.Next,"32","32","32",Min:1,Max:32,Tab:"actions");
+        draft.Read(new(1,[first,second],"",""));
+        draft.Set(first,"123");
+        draft.Set(second,"15");
+        draft.Read(new(2,[first with {Saved="456"},second],"",""));
+        Check(draft.Conflict(first) && !draft.Conflict(second),"Changed draft silently overwrote an external edit");
+        draft.Clear(first.Tab);
+        Check(!draft.Edited(first) && draft.Changes(true,second.Tab) is [{Value:"15"}],"Refresh cleared another tab");
+        draft.Set(second,"invalid");
+        Check(draft.Issue("actions",true)==second && draft.Issue("general",true)==null,"Page-local error");
+        var low=first with {Key="elevation.grant.defaultDurationSeconds",Saved="30",Current="30",Max=86400,Tab="approvals"};
+        var max=low with {Key="elevation.grant.maxSeconds",Saved="80",Current="40"};
+        draft.Read(new(3,[low,max],"",""));
+        draft.Set(low,"60");
+        Check(draft.Issue("approvals",true)==null && draft.Issue("approvals",false)==low,"Separate live and disk bounds");
+        var changed=MainWindow.RuleChanges("""{"close":"direct","stop":"dialog","click":"direct"}""",
+            """{"stop":"direct","click":"direct","press":"dialog"}""");
+        Check(changed.SequenceEqual([("close","direct","inherit"),("press","inherit","dialog"),("stop","dialog","direct")]),
+            "Approval preview identifies adds, removals and replacements");
+    }
+
+    [STAThread]
     public static async Task Main(string[] args)
     {
+        if(args is ["--test-actor-grid"]) {ActorGrid.Run();return;}
+        if(args is ["--test-rule-cell"]) {RuleCellCases.Run();return;}
         if(args is ["--test-handoff"]) {TestHandoff();return;}
+        Localization(); Console.WriteLine("PASS field coverage, action translations and conflicting tab drafts");
+        LanguageCases.Run(); Console.WriteLine("PASS language discovery, keyboard labels, validation and three-level fallback");
+        PermissionMatrixCases.Run(); Console.WriteLine("PASS permission columns, search, scoped moves, sticky labels and sidebar drafts");
         Draft(); Console.WriteLine("PASS staged and saved settings, group reset and shortcut samples");
         Schedule(); Console.WriteLine("PASS scheduled shutdown accepts whole seconds within the panel contract");
         Indicators(); Console.WriteLine("PASS tray status, badge priority, localized details and silent banner");
         Images(); Console.WriteLine("PASS 20 distinct tray icons, 222 sizes decoded without a window");
         Audio(); Console.WriteLine("PASS four embedded PCM cues, durations, peaks and format");
         await Playback(); Console.WriteLine("PASS simulated playback, quiet policy and failure isolation");
-        Console.WriteLine("6/6 panel checks passed");
+        Console.WriteLine("9/9 panel checks passed");
     }
 }

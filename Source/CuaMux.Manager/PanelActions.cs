@@ -14,7 +14,7 @@ public sealed partial class Coordinator
         b.Details?.Privilege.ToString().ToLowerInvariant()??"unknown",b.Accessibility is {} a?
             $"{a.State} / {a.Coverage} · {a.Count}":"—",b.Expires,b.Paused,b.Grant?.State==Decision.Active);
     private PanelTicket TicketRow(Ticket t)=>new(t.Id,t.Owner.Id,Display(t.Owner.Actor),
-        t.Session is {} b?$"{TargetLabel(b)} · PID {b.Details?.Pid}":t.ManagedSession??"*",
+        (t.Operation==null?"":t.Operation+" · ")+(t.Session is {} b?$"{TargetLabel(b)} · PID {b.Details?.Pid}":t.ManagedSession??"*"),
         t.Kind.ToString(),t.Mode.ToString(),t.State.ToString(),t.Version,t.Waiting?t.Deadline:t.Until,
         t.Seconds,t.Operations,t.Remaining,t.Abilities);
 
@@ -32,16 +32,17 @@ public sealed partial class Coordinator
                 !worker.Simulated && cfg.Elevation.Enabled && cfg.Elevation.AllowPrestart && broker!=null,
                 journal.Healthy,execution.Uncertain,life.ShutdownAt,life.IdlePlan,StopFault,life.IdleDeadline,cfg.ExecutorIdleSeconds,life.Pinned,
                 cfg.EmergencyStop.Hotkey,cfg.EmergencyStop.Enabled,switchingHotkey ||
-                listeners!=null && h.GetProperty("switching").GetBoolean());
+                listeners!=null && h.GetProperty("switching").GetBoolean(),life.Preparing!=null);
             var actors=registry.Actors.Select(a=>new PanelActor(a.Id,Display(a),
                 Enum.GetValues<Rights>().Where(x=>x!=Rights.None && a.Access.Rights.HasFlag(x)).Select(x=>x.ToString()).ToArray(),
-                a.Access.Version,a.Access.Rights==Rights.None?a.ReviewDelegation?.Until??0:a.Access.Until,
-                a.Reviews(Now,null,true),a.Access.Rights==Rights.None?a.ReviewDelegation?.ManagedSession:a.Access.Session)).ToArray();
+                a.Access.Version,!a.Assigned?a.ReviewDelegation?.Until??0:a.Access.Until,
+                a.Reviews(Now,null,true),!a.Assigned?a.ReviewDelegation?.ManagedSession:a.Access.Session,
+                a.Profile,a.Items.Length==0?null:a.Items)).ToArray();
             var view=new PanelView(registry.Sessions.Select(SessionRow).ToArray(),approvals.Entries
                 .Where(t=>t.Waiting || t.State==Decision.Active).OrderBy(t=>!t.Waiting).Select(TicketRow).ToArray(),
                 actors,runtime);
             return new(gui.Mode,gui.Revision,gui.Page,gui.Focus,gui.Language,gui.Theme,view,gui.Notice,gui.Request,
-                gui.Page=="settings"?Configuration():null);
+                gui.Page=="settings"?Configuration():null,gui.Page is "settings" or "permissions"?groups.View:null,CurrentGuide());
         }
     }
 
@@ -53,12 +54,7 @@ public sealed partial class Coordinator
             q.Validate();
             // Check the next configuration without holding the stop/dispatch lock. Recheck
             // the originating panel and stop epoch after I/O, immediately before shutdown.
-            if(q.Action==PanelAction.RestartManager && reload!=null)
-            {
-                try { await Task.Run(()=>reload().Validate(),token); }
-                catch(Exception e) when(e is not OperationCanceledException)
-                { throw new ProtocolException("INVALID_CONFIG"); }
-            }
+            if(q.Action==PanelAction.RestartManager) await ValidateRestartAsync(token);
             Task? work;
             lock(sync)
             {
@@ -100,6 +96,16 @@ public sealed partial class Coordinator
                 PanelAction.CancelPlan,"STOPPED");
         switch(q.Action)
         {
+            case PanelAction.SaveGroups:
+                return SaveGroupsAsync(q,token);
+            case PanelAction.StopAssist:
+                var subject=registry.Actors.SingleOrDefault(x=>x.Id==q.Id)??throw new ProtocolException("ACTOR_MISSING");
+                Protocol.Require(subject.Access.Version==q.Version && subject.HasItem("Assist",Now),"ACCESS_CHANGED");
+                subject.ReplaceItems(subject.Items.Where(x=>x.Key!="Assist").ToArray(),subject.Profile);
+                if(guide?.Owner==subject) guide=null;
+                journal.Write(new(Now,"Assignment","Reduced",subject.Id,Source:"StopAssist"));
+                Sweep();
+                break;
             case PanelAction.PreviewSound:
                 Protocol.Require(PreviewSound!=null,"UNAVAILABLE");
                 PreviewSound!(q.Id switch
@@ -163,7 +169,24 @@ public sealed partial class Coordinator
                 if(q.Action==PanelAction.Unassign) SetAccess(caller,Rights.None);
                 else
                 {
-                    Protocol.Require(journal.Healthy && a.Access.Rights==Rights.None,"REVOKE_FIRST");
+                    bool adjust=q.Selection?.Adjust==true;
+                    Protocol.Require(journal.Healthy && (adjust?a.Items.Length>0:!a.Assigned),
+                        adjust?"ACCESS_CHANGED":"REVOKE_FIRST");
+                    if(q.Selection!=null)
+                    {
+                        Protocol.Require(q.GroupVersion==groups.Current.Revision,"GROUPS_CHANGED");
+                        var items=PermissionGroups.Resolve(groups.Current,q.Selection,Now,a.Items);
+                        CheckAssignment(a,items);
+                        // Commit one version under sync. Never clear a working grant on failed validation.
+                        if(adjust && q.Selection.Profile==a.Profile &&
+                            items.OrderBy(i=>i.Key).SequenceEqual(a.Items.OrderBy(i=>i.Key))) break;
+                        a.ReplaceItems(items,q.Selection.Profile);
+                        if(adjust) journal.Write(new(Now,"Assignment","Adjusted",a.Id,Source:"Panel"));
+                        approvals.Signal();
+                        Sweep();
+                        break;
+                    }
+                    Protocol.Require(q.Rights!.All(k=>groups.Current.Groups.Any(g=>g.Members.Contains(k))),"PERMISSION_DISABLED");
                     var rights=q.Rights!.Aggregate(Rights.None,(v,s)=>v|Enum.Parse<Rights>(s));
                     Protocol.Require(q.Session==null || (rights&(Rights.Runtime|Rights.Stop|Rights.Resume))==0,
                         "SCOPE_DENIED");
@@ -190,10 +213,7 @@ public sealed partial class Coordinator
                     IdleSeconds:q.Action==PanelAction.Idle?q.Seconds:null,Cancel:q.Action==PanelAction.CancelPlan),Now);
                 break;
             case PanelAction.RestartManager:
-                Protocol.Require(q.Epoch==queue.Epoch,"STALE_STOP");
-                Protocol.Require(!writingSettings && !queue.Locked && launch==null && waking==0 && !retiring && queue.Active==0,"BUSY");
-                RestartRequested=true;
-                Shutdown();
+                BeginRestart(q.Epoch,true);
                 break;
             case PanelAction.Shutdown:Shutdown();break;
             default:throw new ProtocolException("METHOD_NOT_ALLOWED");

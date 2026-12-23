@@ -7,8 +7,14 @@ internal sealed record ToolCall(string Name,Dictionary<string,object> Args);
 internal static class Actions
 {
     internal static bool SameView(WindowInfo a,WindowInfo b) =>
-        a.Id==b.Id && a.Bounds==b.Bounds && a.Dpi==b.Dpi && a.State==b.State;
+        a.Id==b.Id && a.Bounds==b.Bounds && a.Dpi==b.Dpi && a.State==b.State && a.Client==b.Client;
 
+    internal static (int X,int Y) Point(WindowInfo info,ClientStep op,FrameInfo? frame,bool end=false)
+    {
+        if(op.Frame!=null && (frame==null || frame.Id!=op.Frame || frame.Window!=info.Bounds || frame.Dpi!=info.Dpi))
+            throw new DriverError(Failure.StaleReference);
+        return FrameGeometry.Resolve(info.Bounds,info.Client,frame,(end?op.ToX:op.X)!.Value,(end?op.ToY:op.Y)!.Value,op.Space);
+    }
     internal static ToolCall Map(Target target,ClientStep op,NativeTree? tree,FrameInfo? frame)
     {
         var info=target.Info;
@@ -22,7 +28,9 @@ internal static class Actions
             args["include_screenshot"]=image;
             args["include_accessibility_tree"]=!image;
             args["tree_format"]="elements";
-            if(!image) args["max_elements"]=op.Action==ActionKind.Probe ? 125 : 2500;
+            // Crop and resize only once, after locating the native pixels within the window.
+            if(image) args["max_image_dimension"]=0;
+            else args["max_elements"]=op.Action==ActionKind.Probe ? 125 : 2500;
             return new("get_window_state",args);
         }
         if(op.Unsupported) throw new DriverError(Failure.Unsupported);
@@ -33,22 +41,31 @@ internal static class Actions
                 !tree.Tokens.TryGetValue(op.Element,out var token)) throw new DriverError(Failure.StaleReference);
             args["element_token"]=token;
         }
-        if(op.Frame!=null)
+        if(op.Coordinate)
         {
-            if(frame==null || frame.Id!=op.Frame || frame.Window!=info.Bounds || frame.Dpi!=info.Dpi)
-                throw new DriverError(Failure.StaleReference);
-            var a=frame.Map(op.X!.Value,op.Y!.Value);
+            var area=frame?.ImageBounds??(frame==null && OperatingSystem.IsWindows() ?
+                CaptureBounds.InputArea(target.Key.Handle,info.Bounds) : null);
+            (int X,int Y) Pixel(bool end)
+            {
+                var p=Point(info,op,frame,end);
+                if(area==null) return p;
+                Protocol.Require(area.Contains(p.X-area.X,p.Y-area.Y),"OUTSIDE_FRAME");
+                return (p.X-area.X,p.Y-area.Y);
+            }
+            var a=Pixel(false);
             if(op.Action==ActionKind.Drag)
             {
-                var b=frame.Map(op.ToX!.Value,op.ToY!.Value);
+                var b=Pixel(true);
                 args["from_x"]=a.X; args["from_y"]=a.Y; args["to_x"]=b.X; args["to_y"]=b.Y;
                 args["duration_ms"]=op.DurationMs??500;
             }
             else { args["x"]=a.X; args["y"]=a.Y; }
         }
         if(op.Button!=null) args["button"]=op.Button;
-        if(op.Action==ActionKind.Click && op.Frame==null && op.Element==null)
+        if(op.Action==ActionKind.Click && !op.Coordinate && op.Element==null)
             throw new DriverError(Failure.StaleReference);
+        // The native mouse schema uses singular "modifier". press_key uses "modifiers".
+        if(op.Action==ActionKind.Click && op.Modifiers!=null) args["modifier"]=op.Modifiers;
         if(op.Action==ActionKind.Press)
         {
             args["key"]=op.Key!;
@@ -59,7 +76,7 @@ internal static class Actions
         if(op.Action==ActionKind.Scroll) { args["direction"]=op.Direction!; args["amount"]=op.Amount??3; }
         string name=op.Action switch
         {
-            ActionKind.Click=>"click", ActionKind.SetValue=>"set_value", ActionKind.Press=>"press_key",
+            ActionKind.Click=>"click", ActionKind.DoubleClick=>"double_click", ActionKind.SetValue=>"set_value", ActionKind.Press=>"press_key",
             ActionKind.Type=>"type_text", ActionKind.Drag=>"drag", ActionKind.Scroll=>"scroll",
             _=>throw new DriverError(Failure.Unsupported)
         };

@@ -1,11 +1,17 @@
 # Run with PowerShell 7. Test executables use synthetic targets and no physical audio output.
 [CmdletBinding()]
-param()
+param([switch]$AllowIsolatedTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Assert-CuaMuxBuildIdle {
     $running = Get-CimInstance Win32_Process -Filter "Name LIKE 'CuaMux%' OR Name = 'dotnet.exe'" -ErrorAction Stop |
         Where-Object { $_.Name -like 'CuaMux*' -or $_.CommandLine -match 'CuaMux\.(ProtocolTests|ManagerTests|ExecutorTests|PanelTests|Panel|Broker|Client|MockExecutor|Executor)' }
+    if ($AllowIsolatedTests) {
+        $prefix = [IO.Path]::GetFullPath((Join-Path $root 'Results/DesktopTests')) + '\'
+        $running = $running | Where-Object {
+            !$_.ExecutablePath -or !$_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)
+        }
+    }
     if ($running) { throw "Active CuaMux processes: $($running.ProcessId -join ', ')" }
 }
 Push-Location -LiteralPath $root
@@ -32,7 +38,7 @@ try {
     }
     & (Join-Path $PSScriptRoot 'Test-Client.ps1') | Tee-Object -FilePath $report -Append
     Assert-CuaMuxBuildIdle
-    'PASS no remaining CuaMux process' | Tee-Object -FilePath $report -Append
+    'PASS build outputs are idle' | Tee-Object -FilePath $report -Append
 } finally {
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key,$previous[$key]) }
     Pop-Location

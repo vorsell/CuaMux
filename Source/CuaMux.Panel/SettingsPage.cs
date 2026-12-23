@@ -10,12 +10,50 @@ internal sealed partial class MainWindow
     private readonly SettingsDraft draft=new();
     private readonly Dictionary<string,PanelButton> groupButtons=[];
     private readonly Dictionary<string,Action> describe=[];
-    private Box options=null!;
+    private SettingsViewport options=null!;
     private TableLayoutPanel settingsLayout=null!;
     private Label draftSummary=null!,helpText=null!;
     private readonly HashSet<string> expanded=["services"];
     private bool helpOpen,saving,settingsStopped;
     private int renderedVersion=-1;
+    private static readonly string[] Tabs=["general","sessions","actions","approvals","groups","alerts","storage"];
+    private string tab="general";
+    private string? lastGuide;
+    private readonly Dictionary<string,PanelButton> tabs=[];
+    private readonly Dictionary<string,int> positions=[];
+    private IEnumerable<SettingInfo> CurrentFields=>draft.Fields.Where(x=>x.Tab==tab);
+
+    private void SwitchTab(string next,SettingInfo? target=null)
+    {
+        if(saving || draft.View==null) return;
+        DismissHelp();
+        positions[tab]=-options.AutoScrollPosition.Y;
+        tab=next;
+        target??=draft.Issue(tab,true)??draft.Issue(tab,false);
+        if(target!=null) expanded.Add(target.Group);
+        BuildGroups();
+        options.AutoScrollPosition=new Point(0,positions.GetValueOrDefault(next));
+        if(target!=null && options.Controls.Find("setting."+target.Key,true).FirstOrDefault() is {} editor)
+        {
+            options.ScrollControlIntoView(editor);
+            if(editor.Focus() || editor.SelectNextControl(null,true,true,true,true)) return;
+        }
+        tabs[next].Focus();
+    }
+
+    private void ShowGuide(PanelGuide? guide)
+    {
+        if(guide==null || lastGuide==guide.Id || page!=guide.Page || saving) return;
+        if(guide.Setting is {} key)
+        {
+            var field=draft.Fields.FirstOrDefault(x=>x.Key==key);
+            if(field==null) return;
+            SwitchTab(field.Tab,field);
+        }
+        else buttons[page].Focus();
+        lastGuide=guide.Id;
+        feedback.Text=T("guided");
+    }
 
     private Control SettingsPage()
     {
@@ -41,20 +79,52 @@ internal sealed partial class MainWindow
         ShowHelp(false);
         options.Enabled=false;
         foreach(var b in new[]{reload,apply,save}) b.Enabled=false;
-        return settingsLayout;
+        var body=d.Stack(50,-100);
+        var strip=d.Row(-10,-12,-11,-13,-14,-14,-10);
+        strip.Name="SettingsTabs";
+        tabs.Clear();
+        for(int i=0;i<Tabs.Length;i++)
+        {
+            var id=Tabs[i];
+            var button=tabs[id]=d.Button("tab."+id,T("tab."+id),()=>SwitchTab(id),font:d.Small);
+            button.Margin=new(0,0,d.U(4),d.U(10));
+            button.Dock=DockStyle.Fill;
+            strip.Controls.Add(button,i,0);
+        }
+        body.Controls.Add(strip);
+        body.Controls.Add(settingsLayout);
+        return body;
     }
-    // Compose only the scrolling subtree. Double-buffering a form alone does not
-    // buffer its child HWNDs when a group changes height.
+    // Buffer the collapsible settings, but keep WS_EX_COMPOSITED away from the
+    // double-buffered permission grid. Combining them can cause continuous painting.
     private sealed class SettingsViewport : Box
     {
+        private bool composite;
+
         protected override CreateParams CreateParams
         {
             get
             {
                 var value=base.CreateParams;
-                value.ExStyle|=0x02000000; // WS_EX_COMPOSITED
+                if(composite) value.ExStyle|=0x02000000; // WS_EX_COMPOSITED
                 return value;
             }
+        }
+
+        public void SetContent(Control child,bool compose)
+        {
+            SuspendLayout();
+            try
+            {
+                foreach(Control old in Controls.Cast<Control>().ToArray()) old.Dispose();
+                if(composite!=compose)
+                {
+                    composite=compose;
+                    if(IsHandleCreated) UpdateStyles();
+                }
+                Controls.Add(child);
+            }
+            finally { ResumeLayout(true); }
         }
     }
     private void IconButton(PanelButton b,Symbol symbol)
@@ -96,7 +166,8 @@ internal sealed partial class MainWindow
     private void RenderSettings(PanelSettings? model)
     {
         if(model==null || page!="settings") return;
-        if(model.Version==renderedVersion)
+        bool rolesUpdated=ReadGroups();
+        if(model.Version==renderedVersion && !rolesUpdated)
         {
             if(settingsStopped!=R.Stopped) UpdateDraft();
             return;
@@ -112,7 +183,13 @@ internal sealed partial class MainWindow
         int offset=-options.AutoScrollPosition.Y;
         groupButtons.Clear();describe.Clear();
         buttons.Remove("recordHotkey");
-        var groups=draft.Fields.GroupBy(f=>f.Group).ToArray();
+        if(tab=="groups")
+        {
+            options.SetContent(GroupEditor(),compose:false);
+            UpdateDraft();
+            return;
+        }
+        var groups=CurrentFields.GroupBy(f=>f.Group).ToArray();
         var list=d.Stack(groups.Select(_=>1).ToArray());
         list.Dock=DockStyle.Top;
         list.SuspendLayout();
@@ -121,10 +198,7 @@ internal sealed partial class MainWindow
         list.Height=list.RowStyles.Cast<RowStyle>().Sum(r=>(int)r.Height);
         list.ResumeLayout(true);
 
-        options.SuspendLayout();
-        foreach(Control old in options.Controls.Cast<Control>().ToArray()) old.Dispose();
-        options.Controls.Add(list);
-        options.ResumeLayout(true);
+        options.SetContent(list,compose:true);
         options.AutoScrollPosition=new Point(0,offset);
         UpdateDraft();
     }
@@ -217,23 +291,49 @@ internal sealed partial class MainWindow
         bool ready=options.Enabled && !settingsStopped;
         if(buttons.TryGetValue("recordHotkey",out var record)) record.Enabled=ready;
         foreach(var refresh in describe.Values) refresh();
-        var fields=draft.Fields.Where(draft.Edited).ToArray();
+        foreach(var (key,button) in tabs)
+        {
+            int count=key=="groups"?GroupEdits():draft.Fields.Count(f=>f.Tab==key && draft.Edited(f));
+            var issue=draft.Issue(key,true)??draft.Issue(key,false);
+            string problem=issue==null?"":T("invalidField")+T("opt."+issue.Key);
+            button.Text=T("tab."+key)+"  "+count+(issue==null?"":" !");
+            hints.SetToolTip(button,problem);
+            button.AccessibleName=T("tab."+key)+" · "+(count==0?T("unchanged"):Labels.Format(T,"notSaved",count))+
+                (key==tab?" · "+T("selectedTab"):"")+(issue==null?"":" · "+problem);
+            button.BackColor=key==tab?d.Current:d.Card;
+            button.ForeColor=issue!=null?d.Danger:key==tab?d.Selected:d.Ink;
+            button.Enabled=!saving;
+        }
+        if(tab=="groups")
+        {
+            bool upgrade=latest?.Groups is {} panel && panel.Document.CatalogVersion<panel.Defaults.CatalogVersion;
+            buttons["saveSettings"].Enabled=ready && (groupsDirty || upgrade);
+            buttons["applySettings"].Enabled=false;
+            buttons["refreshSettings"].Enabled=ready;
+            draftSummary.Text=T(upgrade?"catalogUpgrade":"groupSaveHint");
+            return;
+        }
+        var fields=CurrentFields.Where(draft.Edited).ToArray();
         foreach(var (key,button) in groupButtons)
         {
             bool changed=fields.Any(f=>f.Group==key);
             button.Text=T("group."+key)+(changed?"  •":"");
             button.ForeColor=changed?d.Selected:d.Ink;
         }
-        var invalid=fields.FirstOrDefault(f=>!draft.Valid(f));
-        int save=draft.Changes(true).Length,apply=draft.Changes(false).Length;
-        int restart=draft.Fields.Count(f=>f.Effect==SettingEffect.Restart && draft.Value(f)!=f.Current);
-        buttons["saveSettings"].Enabled=ready && invalid==null && save>0;
-        buttons["applySettings"].Enabled=ready && apply>0 && !fields.Any(f=>f.Effect!=SettingEffect.Restart && !draft.Valid(f));
+        bool conflict=fields.Any(draft.Conflict);
+        ready &= !conflict;
+        var saveIssue=draft.Issue(tab,true);
+        var applyIssue=draft.Issue(tab,false);
+        var invalid=saveIssue??applyIssue;
+        int save=draft.Changes(true,tab).Length,apply=draft.Changes(false,tab).Length;
+        int restart=CurrentFields.Count(f=>f.Effect==SettingEffect.Restart && draft.Value(f)!=f.Current);
+        buttons["saveSettings"].Enabled=ready && saveIssue==null && save>0;
+        buttons["applySettings"].Enabled=ready && apply>0 && applyIssue==null;
         buttons["refreshSettings"].Enabled=ready;
-        draftSummary.ForeColor=invalid!=null?d.Danger:d.Hint;
-        draftSummary.Text=settingsStopped?T("stopSettings"):invalid!=null?T("invalidField")+T("opt."+invalid.Key):
+        draftSummary.ForeColor=conflict || invalid!=null?d.Danger:d.Hint;
+        draftSummary.Text=settingsStopped?T("stopSettings"):conflict?T("settingsConflict"):invalid!=null?T("invalidField")+T("opt."+invalid.Key):
             saving?T("busy"):save+apply+restart==0?T("configLegend"):
-            string.Format(T("changeSummary"),apply,save,restart);
+            Labels.Format(T,"changeSummary",apply,save,restart);
     }
 
     private async void Submit(PanelAction action)
@@ -241,8 +341,15 @@ internal sealed partial class MainWindow
         if(saving || draft.View is not {} view) return;
         bool refresh=action==PanelAction.RefreshSettings;
         bool save=action==PanelAction.SaveSettings;
+        if(tab=="groups")
+        {
+            if(refresh) {groupsDirty=false;groupDraft=null;ReadGroups();BuildGroups();UpdateDraft();}
+            else if(save) await SubmitGroups();
+            return;
+        }
         var command=refresh?new PanelCommand(action):
-            new PanelCommand(action,Version:view.Version,Changes:draft.Changes(save));
+            new PanelCommand(action,Version:view.Version,Changes:draft.Changes(save,tab));
+        if(!refresh && !ReviewRules(command.Changes!,save)) return;
         saving=true;
         UpdateDraft();
         var result=await client.Command(command);
@@ -250,7 +357,7 @@ internal sealed partial class MainWindow
         saving=false;
         if(refresh && result=="OK")
         {
-            draft.Clear();
+            draft.Clear(tab);
             BuildGroups();
         }
         UpdateDraft();

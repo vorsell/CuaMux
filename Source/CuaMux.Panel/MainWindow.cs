@@ -85,7 +85,7 @@ internal sealed partial class MainWindow : Form, IMessageFilter
 
     private void RebuildLater()
     {
-        if(!rebuilding && latest!=null) Post(()=>{if(!ending) {Build();Render();}});
+        if(!rebuilding && latest!=null) Post(()=>{if(!ending) Build();});
     }
 
     private void Presence()
@@ -99,7 +99,12 @@ internal sealed partial class MainWindow : Form, IMessageFilter
     private async void Send(PanelCommand command)
     {
         if(ending) return;
+        string? preference=command.Action!=PanelAction.Preferences?null:
+            command.Language!=Language?"gui.language":"gui.theme";
+        string? value=preference=="gui.language"?command.Language:command.Theme;
+        if(preference!=null) draft.ExpectPreference(preference,value!);
         var result=await client.Command(command);
+        if(preference!=null && result!="OK") draft.CancelPreference(preference,value!);
         if(ending || IsDisposed || feedback==null) return;
         feedback.ForeColor=result=="OK"?d.Good:d.Danger;
         feedback.Text=result=="OK"?T("done"):T("failed")+"  ·  "+result;
@@ -113,8 +118,12 @@ internal sealed partial class MainWindow : Form, IMessageFilter
         latest=update;
         if(changed) {revision=update.Revision;page=update.Page;}
         if(rebuild) Build();
-        else if(changed) Go(page);
-        Render();
+        else
+        {
+            if(changed) Go(page);
+            Render();
+        }
+        ShowGuide(update.Guide);
         if(tray.Menu!=null)
             for(int i=1;i<tray.Menu.Items.Count;i++)
                 tray.Menu.Items[i].Available=update.Mode!=GuiMode.Off;
@@ -195,9 +204,9 @@ internal sealed partial class MainWindow : Form, IMessageFilter
             menu.Items.Add(T("exit"),null,(_,_)=>Send(new(PanelAction.Exit)));
             menu.Items.Add(T("quit"),null,(_,_)=>Quit());
             Go(page);
+            Render();
             if(!first)
             {
-                Render();
                 if(selected.Item1!=null) sessions!.SelectId(selected.Item1);
                 if(selected.Item2!=null) tickets!.SelectId(selected.Item2);
                 if(selected.Item3!=null) actors!.SelectId(selected.Item3);
@@ -211,15 +220,17 @@ internal sealed partial class MainWindow : Form, IMessageFilter
 
     private TableLayoutPanel Navigation()
     {
-        var nav=rail=d.Stack(49,49,49,49,-100,50,144,1,34,25,24);
+        var nav=rail=d.Stack(41,49,49,49,49,-100,50,144,1,34,25,24);
         nav.Padding=new(d.U(12),0,d.U(8),d.U(16));
-        int row=0;
+        int row=1;
         PanelButton NavItem(string key,Symbol icon,Action action)
         {
             var button=B(key,action);
             button.Dock=DockStyle.Fill;
             button.TextAlign=ContentAlignment.MiddleLeft;
             button.Symbol=icon;
+            button.IconOnly=compactRail;
+            if(compactRail) hints.SetToolTip(button,T(key));
             button.Padding=new(d.U(9),0,0,0);
             button.Margin=new(0,0,0,d.U(6));
             button.BackColor=d.Canvas;
@@ -228,39 +239,93 @@ internal sealed partial class MainWindow : Form, IMessageFilter
         }
         foreach(var (id,icon) in new[]{("sessions",Symbol.Windows),("permissions",Symbol.Shield),("runtime",Symbol.Dashboard),("settings",Symbol.Gear)})
             nav.Controls.Add(NavItem(id,icon,()=>Go(id)),0,row++);
+        var settings=d.Stack(23,47,23,47);
+        var toggle=d.Button("foldRail",T("foldRail"),null,width:42);
+        toggle.IconOnly=true;
+        toggle.BackColor=d.Canvas;
+        toggle.FlatAppearance.BorderSize=0;
+        toggle.Anchor=AnchorStyles.Top|AnchorStyles.Left;
+        toggle.Margin=Padding.Empty;
+        nav.Controls.Add(toggle,0,0);
+        void SetToggle()
+        {
+            toggle.Name=compactRail?"expandRail":"foldRail";
+            toggle.AccessibleName=toggle.Text=T(toggle.Name);
+            toggle.Symbol=compactRail?Symbol.ExpandRail:Symbol.FoldRail;
+            hints.SetToolTip(toggle,toggle.AccessibleName);
+            toggle.Invalidate();
+        }
+        SetToggle();
         state=d.Label("ManagerState",T("loading"),d.Strong);
         environment=d.Label("ConnectionMode","",d.Small,d.Hint);
         state.Padding=new(d.U(12),0,0,0);
         environment.Padding=new(d.U(14),0,0,0);
-        nav.Controls.Add(state,0,8);
-        nav.Controls.Add(environment,0,9);
+        nav.Controls.Add(state,0,9);
+        nav.Controls.Add(environment,0,10);
         planStatus=d.Label("PlanStatus","",d.Small,d.Accent);
         planStatus.Padding=environment.Padding;
-        nav.Controls.Add(planStatus,0,10);
+        nav.Controls.Add(planStatus,0,11);
         var divider=new System.Windows.Forms.Panel{Dock=DockStyle.Fill,BackColor=d.Line,Margin=new(d.U(10),0,d.U(10),0)};
-        nav.Controls.Add(divider,0,7);
-        var settings=d.Stack(23,47,23,47);
+        nav.Controls.Add(divider,0,8);
         settings.Padding=new(d.U(6),0,0,0);
         settings.Controls.Add(d.Label("LanguageLabel",T("language"),d.Small,d.Hint));
-        settings.Controls.Add(d.Combo("language",138,["简体中文","English"],Language=="zh"?0:1,
-            i=>Send(new(PanelAction.Preferences,Language:i==0?"zh":"en",Theme:latest!.Theme))));
+        var languages=Labels.Menu(Language);
+        int fieldWidth=Language=="zh"?138:154;
+        var language=d.Combo("language",fieldWidth,languages.Select(Labels.Name).ToArray(),Labels.Index(languages,Language),
+            i=>Send(new(PanelAction.Preferences,Language:languages[i],Theme:latest!.Theme)));
+        language.Margin=new(0,d.U(5),0,0);
+        hints.SetToolTip(language,Labels.Name(Language));
+        settings.Controls.Add(language);
         settings.Controls.Add(d.Label("ThemeLabel",T("theme"),d.Small,d.Hint));
         string[] themes=["system","light","dark"];
-        settings.Controls.Add(d.Combo("theme",138,themes.Select(T).ToArray(),Array.IndexOf(themes,latest!.Theme),
-            i=>Send(new(PanelAction.Preferences,Language:Language,Theme:themes[i]))));
-        var preferences=NavItem("appearance",Symbol.Sliders,()=>Expand(!preferencesOpen));
+        var theme=d.Combo("theme",fieldWidth,themes.Select(T).ToArray(),Array.IndexOf(themes,latest!.Theme),
+            i=>Send(new(PanelAction.Preferences,Language:Language,Theme:themes[i])));
+        theme.Margin=language.Margin;
+        settings.Controls.Add(theme);
+        var preferences=NavItem("appearance",Symbol.Sliders,()=>
+        {
+            if(compactRail) ResizeRail(false,true);
+            else Expand(!preferencesOpen);
+        });
         preferences.Margin=new(0,d.U(2),0,d.U(6));
-        nav.Controls.Add(preferences,0,5);
-        nav.Controls.Add(settings,0,6);
+        nav.Controls.Add(preferences,0,6);
+        nav.Controls.Add(settings,0,7);
         void Expand(bool open)
         {
             preferencesOpen=open;
             buttons["appearance"].Expanded=open;
             buttons["appearance"].Invalidate();
-            nav.RowStyles[6].Height=open?d.U(144):0;
+            nav.RowStyles[7].Height=open?d.U(144):0;
             settings.Visible=open;
         }
-        Expand(preferencesOpen);
+        // Keep pages, drafts and control handles alive across rail changes.
+        void ResizeRail(bool compact,bool open)
+        {
+            if(nav.Parent is not TableLayoutPanel body) return;
+            body.SuspendLayout();
+            nav.SuspendLayout();
+            try
+            {
+                compactRail=compact;
+                body.ColumnStyles[0].Width=d.U(Rail);
+                SetToggle();
+                foreach(var key in pages.Keys.Append("appearance"))
+                {
+                    var b=buttons[key];
+                    b.IconOnly=compact;
+                    hints.SetToolTip(b,compact?T(key):null);
+                    b.Invalidate();
+                }
+                Expand(open);
+                environment.Padding=compact?Padding.Empty:new(d.U(14),0,0,0);
+                environment.TextAlign=compact?ContentAlignment.MiddleCenter:ContentAlignment.MiddleLeft;
+                arrangeHeader();
+                Render();
+            }
+            finally {nav.ResumeLayout(true);body.ResumeLayout(true);}
+        }
+        toggle.Click+=(_,_)=>ResizeRail(!compactRail,false);
+        Expand(!compactRail && preferencesOpen);
         return nav;
     }
 
@@ -289,6 +354,12 @@ internal sealed partial class MainWindow : Form, IMessageFilter
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
     {
         if(CaptureKey(keyData)) return true;
+        if(page=="settings" && keyData is (Keys.Control|Keys.Tab) or (Keys.Control|Keys.Shift|Keys.Tab))
+        {
+            int direction=keyData.HasFlag(Keys.Shift)?-1:1;
+            SwitchTab(Tabs[(Array.IndexOf(Tabs,tab)+direction+Tabs.Length)%Tabs.Length]);
+            return true;
+        }
         if(keyData==Keys.Escape && helpOpen) {DismissHelp();return true;}
         if(keyData==Keys.Escape) {Send(new(PanelAction.Hide));return true;}
         if(keyData is (Keys.Alt|Keys.D1) or (Keys.Alt|Keys.D2) or (Keys.Alt|Keys.D3) or (Keys.Alt|Keys.D4))

@@ -6,9 +6,11 @@ internal enum Disposition { None, Standby, Exit }
 
 internal sealed class Lifecycle(long now)
 {
+    public ShutdownRequest? Preparing {get;set;}
     public bool Pinned { get; set; }
     public bool Panel { get; set; }
     public long? ShutdownAt { get; private set; }
+    public bool WhenNoSessions { get; private set; }
     public int? IdlePlan { get; private set; }
     private long idleSince=now,workerSince=now,planSince=now;
     private bool busy;
@@ -20,8 +22,10 @@ internal sealed class Lifecycle(long now)
         long? at=q.At?.ToUnixTimeMilliseconds();
         if(q.AfterSeconds.HasValue) at=time+q.AfterSeconds.Value*1000L;
         Protocol.Require(at==null || at>time,"INVALID_TIME");
+        Preparing=null;
         ShutdownAt=at;
         IdlePlan=q.IdleSeconds;
+        WhenNoSessions=q.WhenNoSessions==true;
         planSince=time;
     }
 
@@ -30,8 +34,14 @@ internal sealed class Lifecycle(long now)
     {
         // An explicit plan is independent of normal idle reclamation. Service retirement
         // is housekeeping, not user activity, and must not restart the shutdown countdown.
-        if(ShutdownAt<=time) return Disposition.Exit;
-        bool occupied=working || waiting;
+        if(Preparing!=null)
+        {
+            if(working || busy) planSince=time;
+            busy=working;
+            return Disposition.None;
+        }
+        if(ShutdownAt<=time || WhenNoSessions && IdlePlan==null && !working && !bound && !waiting && !stopped) return Disposition.Exit;
+        bool occupied=working || waiting || WhenNoSessions && (bound || stopped);
         if(occupied || busy) Activity(time);
         busy=occupied;
         if(IdleDeadline<=time) return Disposition.Exit;

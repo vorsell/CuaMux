@@ -6,7 +6,9 @@ namespace CuaMux.Panel;
 
 internal sealed partial class MainWindow
 {
-    private static int Rail=>Labels.Language=="en"?180:164;
+    private bool compactRail;
+    private Action arrangeHeader=null!;
+    private int Rail=>compactRail?72:Labels.Language=="zh"?164:180;
     private const int TopHeight=82;
     private const int MinimizeCommand=0xF020,MaximizeCommand=0xF030,RestoreCommand=0xF120,CloseCommand=0xF060;
     private const int HitMax=9;
@@ -136,7 +138,7 @@ internal sealed partial class MainWindow
         var bar=topBar=new CaptionPanel{Dock=DockStyle.Top,Height=d.U(TopHeight),BackColor=d.Canvas};
         Controls.Add(bar);
         using var appIcon=TrayVisual.Load(TrayStatus.Idle,TrayBadge.None,d.U(30));
-        var wordmark=new CaptionText{Name="Brand",Text="CuaMux",Image=appIcon.ToBitmap(),
+        var wordmark=new CaptionText{Name="Brand",Text=compactRail?"":"CuaMux",AccessibleName="CuaMux",Image=appIcon.ToBitmap(),
             Font=d.Brand,ForeColor=d.Ink,ImageAlign=ContentAlignment.MiddleLeft,TextAlign=ContentAlignment.MiddleRight};
         wordmark.Disposed+=(_,_)=>wordmark.Image?.Dispose();
         heading=new CaptionText{Name="Heading",Font=d.Title,ForeColor=d.Ink};
@@ -213,13 +215,15 @@ internal sealed partial class MainWindow
                 hotkeyStatus.SetBounds(left,middle+d.U(12),width,d.U(24));
                 hotkeyLabel.SetBounds(left+width,middle+d.U(12),textWidth+d.U(6),d.U(24));
             }
-            wordmark.SetBounds(d.U(19),middle-d.U(20),d.U(127),d.U(40));
+            wordmark.Text=compactRail?"":"CuaMux";
+            wordmark.SetBounds(d.U(19),middle-d.U(20),d.U(compactRail?38:127),d.U(40));
             int w=Math.Max(1,right-x-gap);
             heading.SetBounds(x,middle-d.U(30),w,d.U(36));
             description.SetBounds(x,middle+d.U(5),w,d.U(24));
         }
         hotkeyLabel.TextChanged+=(_,_)=>Arrange();
         hotkeyStatus.TextChanged+=(_,_)=>Arrange();
+        arrangeHeader=Arrange;
         bar.SizeChanged+=(_,_)=>Arrange();
         Arrange();
     }

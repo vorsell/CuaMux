@@ -11,7 +11,9 @@ internal sealed partial class MainWindow
         SettingKind.Library or SettingKind.Multiple?112:72;
     private string Option(SettingInfo field,string value)=>field.Kind switch
     {
+        SettingKind.Choice when field.Key=="gui.language"=>Labels.Name(value),
         SettingKind.Choice or SettingKind.Toggle=>T("value."+value),
+        SettingKind.Rules=>Labels.Format(T,"ruleCount",ReadRules(value).Count),
         SettingKind.Multiple=>string.Join(" / ",value.Split(',').Select(v=>T("ability."+v))),
         _=>string.IsNullOrEmpty(value)?T("noPath"):value
     };
@@ -110,15 +112,36 @@ internal sealed partial class MainWindow
         };
     }
 
+    private bool customInitialized;
     private Control Input(SettingInfo field,string id,string name)
     {
         string value=draft.Value(field);
-        void Edit(string next) {draft.Set(field,next);UpdateDraft();}
+        void Edit(string next)
+        {
+            if(field.Key=="input.frameMode" && next=="custom" && !customInitialized)
+            {
+                customInitialized=true;
+                var flags=draft.Fields.Where(x=>x.Key.StartsWith("input.requireFrame.")).ToArray();
+                if(field.Saved!="custom" && field.Current!="custom" &&
+                    !flags.Any(x=>draft.Edited(x) || x.Saved=="true" || x.Current=="true"))
+                    foreach(var flag in flags) draft.Set(flag,draft.Value(field)=="strict"?"true":"false");
+                BeginInvoke(BuildGroups);
+            }
+            draft.Set(field,next);
+            UpdateDraft();
+        }
+        if(field.Kind==SettingKind.Rules)
+        {
+            var button=d.Button(id,T("editRules"),()=>EditRules(field,Edit),width:184);
+            button.AccessibleName=name;
+            return button;
+        }
         if(field.Kind==SettingKind.Choice)
         {
-            var choices=field.Choices!;
+            bool language=field.Key=="gui.language";
+            var choices=language?Labels.Menu(value):field.Choices!;
             var combo=d.Combo(id,Language=="zh"?184:200,choices.Select(x=>Option(field,x)).ToArray(),
-                Array.IndexOf(choices,value),i=>Edit(choices[i]));
+                language?Labels.Index(choices,value):Array.IndexOf(choices,value),i=>Edit(choices[i]));
             combo.AccessibleName=name;
             return combo;
         }
@@ -131,12 +154,27 @@ internal sealed partial class MainWindow
                 toggle.Text=Option(field,next);
                 Edit(next);
             };
+            if(field.Key.StartsWith("input.requireFrame."))
+            {
+                var row=d.Row(86,86,94);
+                row.Size=new(d.U(266),d.U(60));
+                row.Dock=DockStyle.None;
+                row.Controls.Add(d.Label("loose."+id,T("value.loose")+"  –",d.Small,d.Hint));
+                row.Controls.Add(d.Label("strict."+id,T("value.strict")+"  ✓",d.Small,d.Hint));
+                toggle.Anchor=AnchorStyles.Left;
+                toggle.Text=T("value.custom");
+                toggle.CheckedChanged+=(_,_)=>{toggle.Text=T("value.custom");customInitialized=true;};
+                row.Controls.Add(toggle);
+                return row;
+            }
             return toggle;
         }
         if(field.Kind==SettingKind.Multiple)
         {
             var choices=field.Choices!;
             var row=d.Row(choices.Select(_=>-1).ToArray());
+            row.Name=id;
+            row.AccessibleName=name;
             var checks=new List<CheckBox>();
             foreach(var item in choices)
             {

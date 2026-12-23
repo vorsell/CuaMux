@@ -71,7 +71,7 @@ internal sealed class Tray : NativeWindow, IDisposable
     public void Apply(PanelState state,Func<string,string> tr,Action<long> delivered)
     {
         pending=state.Notice is {} n && n.Serial!=last
-            ? (n.Serial,string.Format(tr("notice"),n.Count),delivered) : null;
+            ? (n.Serial,Labels.Format(tr,"notice",n.Count),delivered) : null;
         if(state.Mode==GuiMode.Off && state.Notice==null)
         {
             if(desired) {desired=false;Remove();}

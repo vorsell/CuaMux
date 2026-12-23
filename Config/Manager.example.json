@@ -1,4 +1,27 @@
 {
+  "identity": {
+    "resumeMode": "automatic",
+    "revokePrivilegedOnResume": true
+  },
+  "input": {
+    "frameMode": "loose",
+    "requireFrame": {
+      "screen": false,
+      "window": false,
+      "client": false,
+      "normalized": false
+    },
+    "frameMaxAgeSeconds": 0
+  },
+  "wait": {
+    "requireNotMinimized": true
+  },
+  "batch": {
+    "maxSteps": 32,
+    "maxCaptures": 4,
+    "maxTotalMiB": 4
+  },
+  "operationRules": null,
   "gui": {
     "startup": "off",
     "language": "zh",
@@ -12,6 +35,7 @@
     "probeTimeoutMs": 8000,
     "snapshots": 5,
     "cacheMiB": 64,
+    "snapshotIdleSeconds": 300,
     "library": null
   },
   "leaseSeconds": 900,
@@ -36,7 +60,7 @@
   "autoAssign": true,
   "emergencyStop": {
     "enabled": false,
-    "hotkey": "Ctrl\u002BF10",
+    "hotkey": "Ctrl+F10",
     "consume": true,
     "followElevation": true,
     "requireManualResume": true
@@ -76,7 +100,8 @@
     "timeoutSeconds": 120,
     "management": "twoStep",
     "elevation": "dialog",
-    "reviewerWaitSeconds": 10
+    "reviewerWaitSeconds": 10,
+    "operation": "direct"
   },
   "elevation": {
     "enabled": true,

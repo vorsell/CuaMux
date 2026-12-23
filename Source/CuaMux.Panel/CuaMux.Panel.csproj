@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../CuaMux.Transport/CuaMux.Transport.csproj" />
-    <EmbeddedResource Include="Strings.json" LogicalName="Strings.json" />
+    <None Update="Languages/**/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets/Icons/*.ico" LogicalName="Icons.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="CuaMux.PanelTests" />
   </ItemGroup>

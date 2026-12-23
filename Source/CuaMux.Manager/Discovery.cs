@@ -14,7 +14,7 @@ public sealed partial class Coordinator
         summaries.Remove(window);
         foreach(var b in registry.Sessions.Where(x=>x.Window==window))
         {
-            if(image) b.Frame=null;
+            if(image) b.InvalidateFrame();
             b.Accessibility=null;
         }
     }
@@ -36,6 +36,12 @@ public sealed partial class Coordinator
         int epoch=queue.Epoch;
         var mode=q.ProbeMode??cfg.Desktop.ProbeMode;
         if(worker.Simulated || b.Elevated || mode==ProbeMode.Off) return Packet.Ok(b.Describe());
+        // A silent probe must not create a pending approval or disclose a cached tree summary.
+        if(OperationPolicy.Pick(cfg,[new(ActionKind.Probe)])!=ActionPolicy.Direct)
+        {
+            b.Accessibility=new("skipped","unknown",0);
+            return Packet.Ok(b.Describe());
+        }
         if(summaries.TryGetValue(b.Window,out var previous) && previous.Expires>Now)
         {
             b.Accessibility=previous.Summary;
@@ -115,7 +121,7 @@ public sealed partial class Coordinator
         var b=registry.Require(c,q.Session,Now);
         int epoch=queue.Epoch;
         var version=b.AuthorizationVersion;
-        var read=trees.Read(b,q);
+        var read=trees.Read(b,q,Now,out var valid);
         return Task.Run(()=>
         {
             var view=read();
@@ -124,12 +130,13 @@ public sealed partial class Coordinator
                 token.ThrowIfCancellationRequested();
                 Sweep();
                 Protocol.Require(!closing && !queue.Stopped && !queue.Locked && epoch==queue.Epoch && b.AuthorizationVersion==version && registry.Live(b,Now),"STALE_TARGET");
+                Protocol.Require(valid(),"STALE_REFERENCE");
                 return Format(c,q,view);
             }
         },token);
     }
 
-    private async Task<Packet> AfterProbe(Caller c,ClientCommand q,Task<Packet> previous,long expires,CancellationToken token)
+    private async Task<Packet> AfterProbe(Caller c,ClientCommand q,Task<Packet> previous,long expires,CancellationToken token,CancellationToken disconnected)
     {
         int epoch=queue.Epoch;
         await previous.WaitAsync(token);
@@ -140,7 +147,7 @@ public sealed partial class Coordinator
             Protocol.Require(epoch==queue.Epoch && !queue.Stopped,"STOPPED");
             var remaining=(int)Math.Max(0,expires-Environment.TickCount64);
             Protocol.Require(remaining>0 && !closing,"DEADLINE_EXPIRED");
-            next=Submit(c,q with { TimeoutMs=remaining },token);
+            next=Submit(c,q with { TimeoutMs=remaining },token,disconnected);
         }
         return await next;
     }

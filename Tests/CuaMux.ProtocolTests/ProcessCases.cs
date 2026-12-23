@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using CuaMux.Contracts;
 using CuaMux.Transport;
 
@@ -7,6 +8,28 @@ internal static partial class Suite
 {
     private static void ProcessCases()
     {
+        Test("desktop requires an active unlocked session with a valid WTS header", () =>
+        {
+            var info=Marshal.AllocHGlobal(20);
+            try
+            {
+                bool Accessible(int state,int flags,int level=1,uint bytes=20)
+                {
+                    Marshal.WriteInt32(info,0,level);
+                    Marshal.WriteInt32(info,8,42);
+                    Marshal.WriteInt32(info,12,state);
+                    Marshal.WriteInt32(info,16,flags);
+                    return DesktopState.ActiveUnlockedSession(info,bytes);
+                }
+                Check(Accessible(0,1));
+                Check(!Accessible(0,0) && !Accessible(0,-1) && !Accessible(4,1));
+                Check(!Accessible(0,1,level:2) && !Accessible(0,1,bytes:19));
+                Check(!DesktopState.ActiveUnlockedSession(0,232));
+            }
+            finally { Marshal.FreeHGlobal(info); }
+            return Task.CompletedTask;
+        });
+
         Test("wrong pipe client PID is rejected before the protocol handshake", async () =>
         {
             using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));

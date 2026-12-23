@@ -11,6 +11,16 @@ internal static partial class Suite
     {
         internal string Key=new('a',64);
         internal bool Block,Fail,Uncertain;
+        internal Bounds? ImageBounds;
+        internal volatile bool Focused, Inside, Missing;
+        internal int Left;
+        internal TaskCompletionSource Sampled=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<IReadOnlyList<Window>> ListAsync(Deadline deadline,CancellationToken token)
+        {
+            IReadOnlyList<Window> sample=Missing?[]:Windows;
+            Sampled.TrySetResult();
+            return System.Threading.Tasks.Task.FromResult(sample);
+        }
         internal int Count;
         internal TaskCompletionSource Entered=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Continue=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,7 +32,7 @@ internal static partial class Suite
         private Window Window(string name,int pid,Privilege level)
         {
             var id=(high?"broker_":"")+name;
-            return new(id,"Editor",new(id,"Editor",pid,"Code",level,new(0,0,20,20),96,"normal",false))
+            return new(id,"Editor",new(id,"Editor",pid,"Code",level,new(Left,0,20,20),96,"normal",Focused,Inside))
                 {Match=name=="admin"?Key:new string('b',64)};
         }
         public Task EnsureAsync(CancellationToken token){Generation??=Protocol.NewId();return System.Threading.Tasks.Task.CompletedTask;}
@@ -37,7 +47,13 @@ internal static partial class Suite
             var scope=new Scope("test",generation);
             if(Fail || Uncertain) return new(ExecutionResult.Interrupted(new(scope,0,new(window,generation),
                 [new(StepKind.Desktop,Operation:step)],1000,d.ExpiresAtMs),Failure.ExecutionFailed,Uncertain));
-            if(step.Action==ActionKind.Tree)
+            if(step.Action==ActionKind.Capture)
+            {
+                var frame=new FrameInfo(Protocol.NewId(),20,20,new(0,0,20,20),new(Left,0,20,20),96,ImageBounds);
+                return new(new(scope,0,[new(0,StepStatus.Completed,Dispatch.NotSent,Cleanup.NotRequired)],
+                    new("pixels","image/png",1),frame),new byte[]{1});
+            }
+            if(step.Action is ActionKind.Tree or ActionKind.Probe)
             {
                 var data=DesktopPayload.Encode(new AxTree(Protocol.NewId(),[new("node","button","label")]));
                 return new(new(scope,0,[new(0,StepStatus.Completed,Dispatch.NotSent,Cleanup.NotRequired)],
@@ -235,6 +251,16 @@ internal static partial class Suite
             Data(await h.Send(new(Revoke,Id:id)));
             h.Broker.Inner.Continue.TrySetResult();
             Check(!(await running).Reply.Ok && h.Broker.Inner.Count==1);
+        });
+        Test("last permitted screenshot keeps its pixels without advertising an actionable frame",async()=>
+        {
+            await using var h=new Lab();
+            await h.Open();
+            await h.Allow(1,abilities:[Ability.Read]);
+            var shot=await h.Send(new(Shot));
+            Check(!Data(shot).GetProperty("frameActionable").GetBoolean() && shot.Bytes.Length==1);
+            Check(Field(shot,"frameActionableReason")=="GRANT_EXHAUSTED");
+            Code(await h.Send(new(Shot)),"PERMISSION_REQUIRED");
         });
         Test("the final queued result is readable after exhaustion, further reads require a new grant",async()=>
         {

@@ -54,7 +54,7 @@ function Test-Focus([string]$context,[int]$from,[int]$to) {
     if ($context -eq 'high') { Assert-Check ($reply.observed.privilege -eq 'elevated') 'Missing elevated target evidence' }
     Assert-Check ($reply.steps[0].effect -eq 'verified' -and @($samples|Where-Object { $_ -ne $to }).Count -eq 0) 'No stable activation'
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Cu.psm1') -Destination (Join-Path $test 'Scripts')
+Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1')) -Destination (Join-Path $test 'Scripts')
 foreach($name in 'CuaMux.Client','CuaMux.Executor','CuaMux.Broker'){
     $sub="Results/bin/$name/release"
     $dest=Join-Path $test $sub

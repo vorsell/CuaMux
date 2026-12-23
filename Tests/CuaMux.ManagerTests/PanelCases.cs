@@ -130,6 +130,9 @@ internal static partial class Suite
             int v=h.Manager.ReadPanel().View.Actors.Single(a=>a.Id==h.B.Id).Version;
             Check(await Act(h,gen,grant with {Version=v})=="REVOKE_FIRST");
             Check(await Act(h,gen,new(PanelAction.Unassign,who.Id,v))=="OK");
+            var revoked=Data(await h.Run(h.B,new(Status)));
+            Check(revoked.GetProperty("access").GetString()=="None" && revoked.GetProperty("accessUntil").GetInt64()==0 &&
+                revoked.GetProperty("assignmentVersion").GetInt32()>v && h.B.Actor.Access.Session==null);
             Code(await h.Run(h.B,new(Result,Id:page)),"RESULT_NOT_FOUND");
             Code(await h.Run(h.B,new(Gui,"view")),"GUI_DENIED");
         });

@@ -15,12 +15,13 @@ public static class Permission
     public static Ability? Required(ActionKind action) => action switch
     {
         ActionKind.Wait => null,
-        ActionKind.Tree or ActionKind.Probe or ActionKind.Capture => Ability.Read,
+        ActionKind.Tree or ActionKind.Probe or ActionKind.Capture or ActionKind.WaitFocus or ActionKind.WaitPointerInside
+            or ActionKind.WaitChange or ActionKind.WaitStable => Ability.Read,
         ActionKind.Activate => Ability.Activate,
         ActionKind.Minimize or ActionKind.Restore or ActionKind.Maximize or ActionKind.Close
             or ActionKind.Resize or ActionKind.Move => Ability.Window,
         ActionKind.Type or ActionKind.Click or ActionKind.Press or ActionKind.SetValue
-            or ActionKind.Drag or ActionKind.Scroll => Ability.Input,
+            or ActionKind.Drag or ActionKind.Scroll or ActionKind.MovePointer or ActionKind.DoubleClick => Ability.Input,
         _ => throw new ProtocolException("UNSUPPORTED")
     };
 }

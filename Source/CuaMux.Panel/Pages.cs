@@ -93,12 +93,15 @@ internal sealed partial class MainWindow
         actions.Padding=new(0,d.U(4),0,0);
         review.Controls.Add(actions);
         actorSummary=d.Label("ActorCount","",d.Section);
-        rights.Controls.Add(Toolbar(actorSummary,B("grant",Grant,accent:true),
+        rights.Controls.Add(Toolbar(actorSummary,B("stopAssist",()=>{if(Actor is {} a) Send(new(PanelAction.StopAssist,a.Id,a.Version));}),B("grant",Grant,accent:true),
             B("unassign",()=>{if(Actor is {} a && Confirm("unassign")) Send(new(PanelAction.Unassign,a.Id,a.Version));})));
         actors=new(d,"ActorList",("identity",30),("access",36),("scope",20),("left",14));
         actors.SelectionChanged+=(_,_)=>Selection();
         rights.Controls.Add(actors);
-        rights.Controls.Add(d.Label("GrantHint",T("grantTip"),d.Small,d.Hint));
+        actors.AccessibleDescription=T("gridExit");
+        var grantHint=d.Label("GrantHint",T("gridExit"),d.Small,d.Hint);
+        hints.SetToolTip(grantHint,T("grantTip"));
+        rights.Controls.Add(grantHint);
         return box;
     }
     private Button BrokerStart()=>B("startBroker",()=>{ if(Confirm("startBroker"))Send(new(PanelAction.StartBroker)); });
@@ -164,6 +167,7 @@ internal sealed partial class MainWindow
             t.Operations>0?string.Join(", ",t.Abilities.Select(a=>T(a.ToString())))+" × "+t.Remaining:t.Duration+" s",
             T(t.Mode=="Reviewer"?"reviewerMode":t.Mode),T(t.State),LeftTime(t.Until)})));
         actors.LoadRows(view.Actors.Select(a=>(a.Id,new[]{a.Name+"  ·  "+a.Id[..8],
+            a.Items is {Length:>0} items?string.Join(" · ",items.Select(i=>PermissionName(i.Key))):
             a.Rights.Length==0 && !a.Reviewer?"—":string.Join(" · ",a.Rights.Select(T).Append(a.Reviewer?T("Review"):"")
                 .Where(x=>x.Length>0).Distinct()),a.Session??(a.Rights.Length==0 && !a.Reviewer?"—":T("global")),LeftTime(a.Until)})));
         sessions.Badges("access",view.Sessions.Select(s=>s.Paused?Tone.Pending:
@@ -178,10 +182,26 @@ internal sealed partial class MainWindow
         metrics["highWorker"].Text=Service(R.ElevatedExecutor);
         metrics["listener"].Text=R.Hook?T(R.Source=="elevated"?"brokerListener":R.Source):T("inactive");
         metrics["coverage"].Text=T(R.Coverage);
-        metrics["queue"].Text=string.Format(T("queueValue"),R.Active,R.Queued);
+        metrics["queue"].Text=Labels.Format(T,"queueValue",R.Active,R.Queued);
         metrics["status"].Text=run;
         metrics["idleTime"].Text=R.IdleSeconds+" "+T("seconds");
         metrics["environment"].Text=environment.Text;
+        state.AccessibleName=state.Text;
+        environment.AccessibleName=environment.Text;
+        if(compactRail)
+        {
+            hints.SetToolTip(state,state.Text);
+            hints.SetToolTip(environment,environment.Text);
+            state.Text="●";
+            environment.Text=R.Simulated?"SIM":"ON";
+            environment.Padding=Padding.Empty;
+            environment.TextAlign=ContentAlignment.MiddleCenter;
+        }
+        else
+        {
+            hints.SetToolTip(state,null);
+            hints.SetToolTip(environment,null);
+        }
         metrics["status"].ForeColor=state.ForeColor;
         statusIcon.SetTone(R.Stopped?Tone.Critical:R.Locked?Tone.Neutral:R.Paused?Tone.Action:Tone.Positive);
         metrics["worker"].ForeColor=R.Executor?d.Good:d.Hint;
@@ -192,15 +212,15 @@ internal sealed partial class MainWindow
         health.Text=!R.Audit?T("audit"):R.CheckTarget?T("uncertain"):R.StopFault?T("stopFault"):
             !tray.Ready?T("trayFailed"):T("safetyHint");
         health.ForeColor=!R.Audit || R.CheckTarget || R.StopFault?d.Danger:d.Hint;
-        bool planned=R.IdlePlan!=null || R.ShutdownAt!=null;
+        bool planned=R.IdlePlan!=null || R.ShutdownAt!=null || R.Preparing;
         var remaining=R.ShutdownAt??R.IdleDeadline;
-        schedule.Text=R.ShutdownAt is long at?string.Format(T("afterState"),LeftTime(at)):
-            R.IdleDeadline is long due?string.Format(T("idleRemaining"),LeftTime(due)):
-            R.IdlePlan is int delay?string.Format(T("idleState"),delay):T("none");
-        planStatus.Text=remaining is long end?string.Format(T("railTimer"),LeftTime(end)):T("idlePending");
-        if(rail.RowStyles[10].Height!=(planned?d.U(24):0))
+        schedule.Text=R.ShutdownAt is long at?Labels.Format(T,"afterState",LeftTime(at)):
+            R.IdleDeadline is long due?Labels.Format(T,"idleRemaining",LeftTime(due)):
+            R.IdlePlan is int delay?Labels.Format(T,"idleState",delay):R.Preparing?T("preparing"):T("none");
+        planStatus.Text=remaining is long end?Labels.Format(T,"railTimer",LeftTime(end)):R.Preparing?T("preparing"):T("idlePending");
+        if(rail.RowStyles[11].Height!=(planned?d.U(24):0))
         {
-            rail.RowStyles[10].Height=planned?d.U(24):0;
+            rail.RowStyles[11].Height=planned?d.U(24):0;
             planStatus.Visible=planned;
         }
         buttons["startBroker"].Enabled=!R.Stopped && !R.Broker && !R.Starting && R.CanStartBroker && R.Audit;
@@ -215,7 +235,7 @@ internal sealed partial class MainWindow
         buttons["standby"].Enabled=standby;
         ValidatePlan();
         buttons["restartManager"].Enabled=!R.Stopped && !R.Locked && !R.Starting && R.Active==0;
-        buttons["clearPlan"].Enabled=R.IdlePlan!=null || R.ShutdownAt!=null;
+        buttons["clearPlan"].Enabled=R.IdlePlan!=null || R.ShutdownAt!=null || R.Preparing;
         RenderSettings(latest.Settings);
         Selection();
     }
@@ -228,8 +248,13 @@ internal sealed partial class MainWindow
         buttons["approve"].Enabled=!R.Stopped && R.Audit && Ticket is {State:"Pending"};
         buttons["deny"].Enabled=!R.Stopped && Ticket is {State:"Pending"};
         buttons["revoke"].Enabled=Ticket?.State is "Active" or "Activating";
-        buttons["grant"].Enabled=!R.Stopped && R.Audit && Actor is { Rights.Length:0 };
-        buttons["unassign"].Enabled=Actor is {Rights.Length:>0} or {Reviewer:true};
+        bool adjust=Actor?.Items is {Length:>0};
+        var grant=buttons["grant"];
+        grant.Text=grant.AccessibleName=T(adjust?"adjustGrant":"grant");
+        grant.Enabled=!R.Stopped && R.Audit && (adjust || Actor is {Rights.Length:0,Items:null}) && latest?.Groups!=null;
+        buttons["stopAssist"].Visible=latest?.View.Actors.Any(x=>x.Items?.Any(i=>i.Key=="Assist")==true)==true;
+        buttons["stopAssist"].Enabled=Actor?.Items?.Any(i=>i.Key=="Assist")==true;
+        buttons["unassign"].Enabled=Actor is {Rights.Length:>0} or {Reviewer:true} or {Items.Length:>0};
     }
 }
 

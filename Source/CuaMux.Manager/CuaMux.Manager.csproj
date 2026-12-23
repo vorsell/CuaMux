@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource Include="SettingsCatalog.json" LogicalName="SettingsCatalog.json" />
     <ProjectReference Include="../CuaMux.Transport/CuaMux.Transport.csproj" />
     <InternalsVisibleTo Include="CuaMux.ManagerTests" />
     <InternalsVisibleTo Include="CuaMux.ExecutorTests" />

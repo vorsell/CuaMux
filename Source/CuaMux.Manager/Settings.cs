@@ -4,6 +4,26 @@ namespace CuaMux.Manager;
 
 public enum IdleMode { Auto, Standby, KeepAlive, Exit }
 public enum ReviewMode { TwoStep, Reviewer, Dialog, Direct }
+public enum ResumeMode { Automatic, Manual, Shared }
+public enum FrameMode { Loose, Strict, Custom }
+public enum ActionPolicy { Direct, TwoStep, Reviewer, Dialog, Deny }
+
+public sealed record IdentitySettings(ResumeMode ResumeMode=ResumeMode.Automatic,bool RevokePrivilegedOnResume=true);
+public sealed record FrameRequirements(bool Screen=false,bool Window=false,bool Client=false,bool Normalized=false);
+public sealed record InputSettings
+{
+    public FrameMode FrameMode { get; init; }
+    public FrameRequirements RequireFrame { get; init; }=new();
+    public int FrameMaxAgeSeconds { get; init; }
+    public bool Requires(string? space)=>space is null or "screenshot" || FrameMode==FrameMode.Strict ||
+        FrameMode==FrameMode.Custom && (space switch
+        {
+            "window"=>RequireFrame.Window,"client"=>RequireFrame.Client,
+            "screen"=>RequireFrame.Screen,"normalized"=>RequireFrame.Normalized,_=>true
+        });
+}
+public sealed record WaitSettings(bool RequireNotMinimized=true);
+public sealed record BatchSettings(int MaxSteps=32,int MaxCaptures=4,int MaxTotalMiB=4);
 public enum StopPolicy { Retain, Revoke, ShutdownBroker }
 
 public sealed record QueueSettings(int MaxTotal = 128, int MaxPerSession = 16, int TtlSeconds = 60,
@@ -15,7 +35,7 @@ public sealed record ReminderSettings(bool Windows = true, bool Sound = true, in
     int IntervalSeconds = 10, int RepeatSeconds = 0, bool NotifyWhenFocused = false,
     bool AutoShow = false, bool AutoFocus = false);
 public sealed record RequestSettings(int TimeoutSeconds = 120, ReviewMode Management = ReviewMode.TwoStep,
-    ReviewMode Elevation = ReviewMode.Dialog, int ReviewerWaitSeconds = 10);
+    ReviewMode Elevation = ReviewMode.Dialog, int ReviewerWaitSeconds = 10, ActionPolicy Operation=ActionPolicy.Direct);
 public sealed record GrantSettings(int DefaultDurationSeconds = 300, int DefaultMaxOperations = 10)
 {
     public Ability[] DefaultAbilities { get; init; } = [Ability.Read];
@@ -39,11 +59,17 @@ public sealed record ElevationSettings
 }
 public sealed record AuditSettings(int RetentionDays = 30, int MaxFileMiB = 16, int MaxTotalMiB = 256);
 public sealed record DesktopSettings(string? Library = null, ProbeMode ProbeMode = ProbeMode.Async,
-    int ProbeWaitMs = 200, int ProbeTimeoutMs = 8000, int Snapshots = 5, int CacheMiB = 64);
+    int ProbeWaitMs = 200, int ProbeTimeoutMs = 8000, int Snapshots = 5, int CacheMiB = 64, int SnapshotIdleSeconds = 300);
 public sealed record GuiSettings(GuiMode Startup=GuiMode.Off,string Language="zh",string Theme="system",
     int RestartLimit=2,bool AllowShow=true);
 public sealed record Settings
 {
+    public IdentitySettings Identity { get; init; }=new();
+    public InputSettings Input { get; init; }=new();
+    public WaitSettings Wait { get; init; }=new();
+    public BatchSettings Batch { get; init; }=new();
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+    public Dictionary<string,ActionPolicy>? OperationRules { get; init; }
     public GuiSettings Gui { get; init; }=new();
     public DesktopSettings Desktop { get; init; } = new();
     public int LeaseSeconds { get; init; } = 900;
@@ -76,14 +102,18 @@ public sealed record Settings
 
     public void Validate()
     {
+        Protocol.Require(Batch is {MaxSteps: >=1 and <=Protocol.MaxSteps,MaxCaptures:>=1 and <=Protocol.MaxSteps,
+            MaxTotalMiB:>=1 and <=4} && Input is {FrameMaxAgeSeconds:>=0 and <=86400, RequireFrame:not null}
+            && Identity!=null && Wait!=null,"INVALID_CONFIG");
+        if(OperationRules!=null) OperationPolicy.Validate(OperationRules);
         Protocol.Require(ExecutorIdleSeconds is >=0 and <=2592000, "INVALID_CONFIG");
         StoragePaths.Check(LogsDirectory);
         StoragePaths.Check(ScreenshotsDirectory);
         Protocol.Require(EmergencyStop is { Hotkey.Length: >0 and <=64 },"INVALID_CONFIG");
         StopKey.Parse(EmergencyStop!.Hotkey);
         Protocol.Require(Sounds!=null,"INVALID_CONFIG");
-        Protocol.Require(Gui is { Language:"zh" or "en", Theme:"system" or "dark" or "light",
-            RestartLimit:>=0 and <=5 },"INVALID_CONFIG");
+        Protocol.Require(Gui is { Theme:"system" or "dark" or "light",
+            RestartLimit:>=0 and <=5 } && LanguageId.Valid(Gui.Language),"INVALID_CONFIG");
         var grant=Elevation.Grant;
         Protocol.Require(Elevation.BrokerSeconds is >=0 and <=2592000 &&
             Elevation.ExecutorIdleSeconds is >=1 and <=86400 &&
@@ -92,7 +122,7 @@ public sealed record Settings
             grant.DefaultAbilities.All(grant.AllowedAbilities.Contains) &&
             grant.MaxSeconds>=grant.DefaultDurationSeconds && grant.MaxSeconds<=86400 &&
             grant.MaxOperations>=grant.DefaultMaxOperations && grant.MaxOperations<=100000, "INVALID_CONFIG");
-        Protocol.Require(Desktop is { Snapshots: >= 1 and <= 16, CacheMiB: >= 1 and <= 512,
+        Protocol.Require(Desktop is { SnapshotIdleSeconds: >=0 and <=86400, Snapshots: >= 1 and <= 16, CacheMiB: >= 1 and <= 512,
             ProbeWaitMs: >= 0 and <= 1000, ProbeTimeoutMs: >= 100 and <= 60000 } &&
             (Desktop.Library == null || Desktop.Library.Length<=1024 && Path.IsPathFullyQualified(Desktop.Library) &&
                 !Desktop.Library.Any(char.IsControl)),

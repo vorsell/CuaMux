@@ -37,6 +37,8 @@ public sealed partial class Coordinator : IAsyncDisposable
         journal = audit;
         cfg = savedSettings = options;
         settingsStore=store;
+        groups=new(store);
+        registry.Enabled=PermissionGroups.Available(groups.Current);
         life = new(Now);
         reload = store!=null ? store.Load : reloadSettings;
         gui=new(options.Gui);
@@ -60,7 +62,7 @@ public sealed partial class Coordinator : IAsyncDisposable
         lock (sync)
         {
             Protocol.Require(!closing, "SHUTTING_DOWN");
-            var result = registry.Open(open, Now);
+            var result = OpenCaller(open);
             journal.Write(new(Now, "Connect", "OK", result.Caller.Id));
             return result;
         }
@@ -76,7 +78,7 @@ public sealed partial class Coordinator : IAsyncDisposable
             Protocol.Require(timeout > 0, "DEADLINE_EXPIRED");
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             budget.CancelAfter(timeout);
-            result = await RouteAsync(caller, request with { TimeoutMs = timeout }, budget.Token);
+            result = await RouteAsync(caller, request with { TimeoutMs = timeout }, budget.Token,token);
         }
         catch (ProtocolException e) { result = Packet.Fail(e.Message); }
         catch (OperationCanceledException) { result = Packet.Fail(token.IsCancellationRequested ? "CANCELLED" : "DEADLINE_EXPIRED"); }
@@ -91,11 +93,11 @@ public sealed partial class Coordinator : IAsyncDisposable
         return result;
     }
 
-    private async Task<Packet> RouteAsync(Caller caller, ClientCommand q, CancellationToken token)
+    private async Task<Packet> RouteAsync(Caller caller, ClientCommand q, CancellationToken token,CancellationToken disconnected)
     {
         var actor = caller.Actor;
         var action = q.Action;
-        bool wake = action is CommandKind.Windows or CommandKind.Acquire or CommandKind.Wake;
+        bool wake = q.Live==true || action is CommandKind.Launch or CommandKind.Bind or CommandKind.Rebind or CommandKind.Windows or CommandKind.Acquire or CommandKind.Wake or CommandKind.WaitWindow;
         bool halt = false;
         int epoch;
         Func<ClientReply>? read = null;
@@ -109,12 +111,14 @@ public sealed partial class Coordinator : IAsyncDisposable
             {
                 if(q is {Action:CommandKind.Gui,Target:"status",Paged:false}) return Packet.Ok(gui.Describe(PendingReviews));
                 Protocol.Require(!q.Paged && action is CommandKind.Status or CommandKind.Doctor, "IDENTITY_REQUIRED");
-                return Packet.Ok(Status(caller));
+                return Packet.Ok(Status(caller,action==CommandKind.Doctor));
             }
-            Protocol.Require(registry.Actors.Contains(actor), "STALE_CREDENTIAL");
+            Protocol.Require(registry.Actors.Contains(actor) && caller.ConnectionVersion==actor.ConnectionVersion, "STALE_CREDENTIAL");
             actor.Seen = Now;
-            if (action is CommandKind.Status or CommandKind.Doctor)
-                return Format(caller, q, Status(caller));
+            if(Admission(q) is {} refusal) return refusal;
+            if (q.Live!=true && action is CommandKind.Status or CommandKind.Doctor)
+                return Format(caller, q, Status(caller,action==CommandKind.Doctor));
+            if (action == CommandKind.History) return Packet.Ok(History(caller,q));
             if (action == CommandKind.Gui) return GuiCommand(caller,q);
             if (action == CommandKind.Emergency)
             {
@@ -132,10 +136,10 @@ public sealed partial class Coordinator : IAsyncDisposable
             {
                 Protocol.Require(!queue.Stopped || action is CommandKind.Stop or CommandKind.Release or
                     CommandKind.Revoke or CommandKind.BrokerStop or CommandKind.Relinquish, "STOPPED");
-                if (action is CommandKind.Start or CommandKind.Acquire or CommandKind.Windows &&
-                    registry.First(actor,cfg.AutoAssign,Now,cfg.Management))
+                if (action is CommandKind.Start or CommandKind.Acquire or CommandKind.Windows or CommandKind.WaitWindow or CommandKind.Reserve &&
+                    registry.First(actor,cfg.AutoAssign,Now,cfg.Management,groups:groups.Current))
                     journal.Write(new(Now, "Assignment", "Initial", caller.Id, Source: "Policy"));
-                if(action is CommandKind.Start or CommandKind.Windows or CommandKind.Acquire) SetInitialMode(q,actor);
+                if(action is CommandKind.Start or CommandKind.Acquire or CommandKind.Windows or CommandKind.WaitWindow or CommandKind.Reserve) SetInitialMode(q,actor);
                 if(action is not (CommandKind.Requests or CommandKind.Sessions or CommandKind.Info or CommandKind.Result
                     or CommandKind.Task or CommandKind.Heartbeat or CommandKind.Notifications))
                     Registry.Activity(actor,Now,cfg.Management);
@@ -147,6 +151,10 @@ public sealed partial class Coordinator : IAsyncDisposable
                     life.Activity(Now);
                     wait=PrestartAsync(caller,token);
                 }
+                else if(action==CommandKind.Restart) wait=RestartAsync(caller,q,token);
+                else if(action==CommandKind.Assist && q.Target is not ("apply" or "save" or "read"))
+                    return Guide(actor,q);
+                else if(action is CommandKind.Settings or CommandKind.Assist) wait=DelegatedSettings(actor,q,token);
                 else if(action==CommandKind.Reload) wait=ReloadAsync(actor,token);
                 else if(action is CommandKind.Request or CommandKind.Confirm or CommandKind.Review or CommandKind.Withdraw)
                     wait=DecideAsync(caller,q,token);
@@ -158,7 +166,8 @@ public sealed partial class Coordinator : IAsyncDisposable
                 else if (wake)
                 {
                     Protocol.Require(!retiring && !queue.Locked, "UNAVAILABLE");
-                    if (action == CommandKind.Wake) Require(actor, Rights.Runtime);
+                    if (action is CommandKind.Wake or CommandKind.Launch || q.Live==true) Require(actor, Rights.Runtime);
+                    if(action==CommandKind.Launch) CheckLaunch(caller);
                     waking++;
                 }
                 else if (action == CommandKind.Standby)
@@ -171,16 +180,18 @@ public sealed partial class Coordinator : IAsyncDisposable
                     read = cache.Reader(caller, q, Now, cfg.Results);
                 else if (action == CommandKind.Requests && q.Wait)
                     wait = WaitForReviewAsync(caller, token);
+                else if (action==CommandKind.Info && registry.ReservationAction(caller,q,Now) is {} reserved)
+                    return Format(caller,q,reserved);
                 else if (!worker.Simulated && action == CommandKind.Info)
                     wait = RefreshInfo(caller,registry.Require(caller,q.Session,Now),q,token);
-                else if (!worker.Simulated && action is CommandKind.Snapshot or CommandKind.Find or CommandKind.Diff or CommandKind.Snapshots)
+                else if (!worker.Simulated && action is CommandKind.Snapshot or CommandKind.Find or CommandKind.Diff or CommandKind.Snapshots or CommandKind.Element)
                     wait = ReadTree(caller,q,token);
                 else if (action is CommandKind.Click or CommandKind.Tree or CommandKind.Run or CommandKind.Shot)
                 {
                     var binding=registry.Require(caller,q.Session,Now);
                     if (!q.Queue && probes.TryGetValue(binding.Window,out var probe) && !probe.IsCompleted)
-                        wait=AfterProbe(caller,q with { Session=binding.Id },probe,Environment.TickCount64+q.TimeoutMs,token);
-                    else wait = Submit(caller, q, token);
+                        wait=AfterProbe(caller,q with { Session=binding.Id },probe,Environment.TickCount64+q.TimeoutMs,token,disconnected);
+                    else wait = Submit(caller,q,token,disconnected);
                 }
                 else return Immediate(caller, q);
             }
@@ -205,6 +216,13 @@ public sealed partial class Coordinator : IAsyncDisposable
                 var deadline=new Deadline(q.TimeoutMs);
                 await worker.EnsureAsync(token);
                 var generation=worker.Generation;
+                if (action == CommandKind.Launch) return await LaunchAsync(caller,q,epoch,generation,deadline,token);
+                if (action == CommandKind.WaitWindow)
+                    {
+                    Binding? bound=null;
+                    lock(sync) if(q.Session!=null) bound=registry.Require(caller,q.Session,Now);
+                    return await WaitWindowAsync(q,epoch,generation,deadline,token,bound:bound);
+                }
                 var windows=action==CommandKind.Wake ? [] : await worker.ListAsync(deadline,token);
                 Task<Packet> probe;
                 lock (sync)
@@ -213,11 +231,11 @@ public sealed partial class Coordinator : IAsyncDisposable
                     Protocol.Require(!closing && !queue.Stopped && epoch == queue.Epoch, "STOPPED");
                     var gen = worker.Generation ?? throw new ProtocolException("DISCONNECTED");
                     life.Activity(Now);
+                    Protocol.Require(caller.ConnectionVersion==actor.ConnectionVersion,"STALE_CREDENTIAL");
                     if (action == CommandKind.Wake) return Packet.Ok(Status(caller));
                     Protocol.Require(generation==gen,"STALE_TARGET");
-                    var matching = windows.Where(w => (gui.Pid==null || w.Details?.Pid!=gui.Pid) && (q.ProcessId==null || w.Details?.Pid==q.ProcessId) &&
-                        (q.Target == null || w.Id == q.Target || w.Title.Contains(q.Target, StringComparison.OrdinalIgnoreCase) ||
-                        w.Details?.App.Equals(q.Target,StringComparison.OrdinalIgnoreCase)==true)).ToArray();
+                    var matching = MatchWindows(windows,q);
+                    if(q.Live==true) return Format(caller,q,new {status=Status(caller,true),live=true,windows=matching.Length});
                     if (action == CommandKind.Windows)
                     {
                         if (!q.Paged && Wire.Value(matching).GetRawText().Length>Protocol.MaxJson-4096)
@@ -225,15 +243,7 @@ public sealed partial class Coordinator : IAsyncDisposable
                         return Format(caller,q,matching);
                     }
                     Protocol.Require(matching.Length == 1, matching.Length > 0 ? "AMBIGUOUS_WINDOW" : "WINDOW_NOT_FOUND");
-                    if(q.Elevated) Protocol.Require(cfg.Elevation.Enabled && broker!=null && matching[0].Match!=null,
-                        "ELEVATION_UNAVAILABLE");
-                    if(!worker.Simulated && !q.Elevated && matching[0].Details?.Privilege!=Privilege.Standard)
-                        throw new ProtocolException("PERMISSION_REQUIRED");
-                    var s = registry.Acquire(caller, matching[0].Id, gen, Now, q.LeaseSeconds ?? cfg.LeaseSeconds);
-                    journal.Write(new(Now, "Lease", "Created", caller.Id, s.Id));
-                    s.Details=matching[0].Details;
-                    s.Match=matching[0].Match;
-                    s.Elevated=q.Elevated;
+                    var s=Attach(caller,q,matching[0],gen);
                     probe=AutoProbe(s,q with { TimeoutMs=deadline.RemainingMs },token);
                 }
                 return await probe;
@@ -261,27 +271,31 @@ public sealed partial class Coordinator : IAsyncDisposable
                 if (actor.Has(Rights.Runtime, now)) life.Pinned = true;
                 life.Activity(now);
                 return Packet.Ok(Status(caller));
-            case CommandKind.Sessions:
-                if (q.All) Protocol.Require(actor.Has(Rights.Read, now, actor.Access.Session), "CONTROL_REQUIRED");
-                return Format(caller, q, registry.Sessions.Where(s => s.Caller.Id == caller.Id ||
-                    q.All && actor.Has(Rights.Read, now, s.Id)).Select(s => s.Describe()).ToArray());
-            case CommandKind.Release when q.All:
-                var mine = registry.Sessions.Where(s => s.Caller.Id == caller.Id).ToArray();
-                foreach (var item in mine) Drop(item, "Released");
-                return Packet.Ok(new { released = mine.Length });
-            case CommandKind.Release:
-            case CommandKind.Heartbeat:
-            case CommandKind.Info:
+            case CommandKind.Sessions or CommandKind.Reserve or CommandKind.Release or CommandKind.Info
+                or CommandKind.Heartbeat or CommandKind.Owner:
+                return SessionCommand(caller,q);
             case CommandKind.Snapshot:
-                var s = registry.Require(caller, q.Session, now, q.Action is CommandKind.Release or CommandKind.Heartbeat);
-                if (q.Action == CommandKind.Heartbeat) s.Renew(now, q.LeaseSeconds);
-                if (q.Action == CommandKind.Release) Drop(s, "Released");
-                if (q.Action == CommandKind.Snapshot)
+                var s=registry.Require(caller,q.Session,now);
+                Protocol.Require(s.Tree!=null && (q.Id==null || s.Snapshot==q.Id),"NO_SNAPSHOT");
+                return Packet.Ok(s.Tree);
+            case CommandKind.DropSnapshot or CommandKind.ClearSnapshots:
+                return Packet.Ok(trees.Remove(registry.Require(caller,q.Session,now),q));
+            case CommandKind.Results:
+                return Format(caller,q,cache.List(caller,now));
+            case CommandKind.DropResult or CommandKind.ClearResults:
+                return Packet.Ok(cache.Remove(caller,q.Id,now));
+            case CommandKind.Tasks:
+                return Format(caller,q,History(caller,q));
+            case CommandKind.Config:
+                Require(actor,Rights.Runtime);
+                if(actor.Items.Length!=0)
                 {
-                    Protocol.Require(s.Tree != null && (q.Id == null || s.Snapshot == q.Id), "NO_SNAPSHOT");
-                    return Packet.Ok(s.Tree);
+                    // Never put a delegated value into a result page that outlives the grant.
+                    Protocol.Require(!q.Paged,"SETTING_DENIED");
+                    return Packet.Ok(SettingsPolicy.Sources(savedSettings,Effective,
+                        f=>SettingsPolicy.CanRead(f.Key) && actor.HasItem("read."+f.Key,Now)));
                 }
-                return Format(caller, q, s.Describe());
+                return Format(caller,q,SettingsPolicy.Sources(savedSettings,Effective,f=>SettingsPolicy.CanRead(f.Key)));
             case CommandKind.Task when q.Cancel:
                 var state = queue.Cancel(caller, q.Id!);
                 journal.Write(new(now, "Cancel", state, caller.Id, Reference: q.Id));
@@ -290,24 +304,10 @@ public sealed partial class Coordinator : IAsyncDisposable
                 return Packet.Ok(new { taskId = q.Id, state });
             case CommandKind.Task:
                 return queue.Query(caller, q.Id!);
-            case CommandKind.Pause:
-            case CommandKind.Resume:
-                Protocol.Require(q.Epoch==null,"STALE_STOP");
-                Binding? b = null;
-                if (q.Session == null) Require(actor, Rights.Runtime);
-                else
-                {
-                    Protocol.Require(actor.Has(Rights.Sessions, now, q.Session), "CONTROL_REQUIRED");
-                    b = registry.Require(caller, q.Session, now, true);
-                }
-                queue.Pause(q.Action == CommandKind.Pause, q.IncludeInput, b);
-                Pump();
-                return Packet.Ok(Status(caller));
+            case CommandKind.Pause or CommandKind.Resume or CommandKind.ClearQueue:
+                return ManageQueue(caller,q);
             case CommandKind.Stop:
-                Require(actor, Rights.Runtime);
-                if (q.Cancel || q.AfterSeconds != null || q.IdleSeconds != null || q.At != null) life.Plan(q, now);
-                else Shutdown();
-                return Packet.Ok(Status(caller));
+                return StopPlan(caller,q);
             case CommandKind.Requests:
                 return Packet.Ok(approvals.List(caller, now, false));
             case CommandKind.Revoke:
@@ -315,12 +315,12 @@ public sealed partial class Coordinator : IAsyncDisposable
             case CommandKind.Notifications:
                 return Notices(caller,q);
             case CommandKind.Relinquish:
-                Protocol.Require(actor.Access.Rights!=Rights.None,"CONTROL_REQUIRED");
+                Protocol.Require(actor.Assigned,"CONTROL_REQUIRED");
                 SetAccess(caller,Rights.None);
                 return Packet.Ok(Status(caller));
             case CommandKind.Takeover:
                 var old=registry.Actors.FirstOrDefault(a=>a.Has(Rights.Runtime,now));
-                Protocol.Require(registry.First(actor,cfg.AutoAssign,now,cfg.Management,true),"CONTROL_BUSY");
+                Protocol.Require(registry.First(actor,cfg.AutoAssign,now,cfg.Management,true,groups.Current),"CONTROL_BUSY");
                 if(old!=null) journal.Write(new(now,"Assignment","Replaced",old.Id,Source:"Policy"));
                 journal.Write(new(now,"Assignment","Takeover",actor.Id,Source:"Policy"));
                 approvals.Signal();
@@ -330,8 +330,14 @@ public sealed partial class Coordinator : IAsyncDisposable
         }
     }
 
-    private object Status(Caller caller) => new
+    private object Status(Caller caller,bool diagnostic=false) => new
     {
+        diagnostic = diagnostic ? new {
+            mode = worker.Simulated ? "simulation" : "desktop",
+            next = queue.Stopped ? "inspectStop" : worker.Simulated ? "configureDriver" :
+                worker.Generation==null ? "wake" : "ready",
+            history = caller.InspectOnly ? null : queue.History(caller,new(CommandKind.History,Count:3))
+        } : null,
         online = !closing, running = !closing, simulated = worker.Simulated, managerReady = !closing, executorReady = worker.Generation != null,
         driverReady = !worker.Simulated && worker.Generation!=null, generation = worker.Generation, caller.Id, caller.Actor.Name, caller.Context,
         gui=gui.Describe(PendingReviews),brokerOnline=Online,brokerUntil,brokerStarting=launch!=null,brokerClosing,
@@ -340,8 +346,9 @@ public sealed partial class Coordinator : IAsyncDisposable
         access = caller.Actor.Access.Rights.ToString(), accessUntil=caller.Actor.Access.Until,
         review=caller.Actor.Reviews(Now,null,true),reviewSession=caller.Actor.ReviewDelegation?.ManagedSession,
         assignmentVersion=caller.Actor.Access.Version, sessions = registry.Count, queue.Active,
-        queued = queue.Pending, queue.Paused, queue.Stopped, queue.Epoch, queue.Locked, life.Pinned,
-        life.ShutdownAt, life.IdlePlan, life.IdleDeadline, cfg.IdleSeconds, cfg.ExecutorIdleSeconds, cfg.IdleAction, cfg.StartupSeconds, auditHealthy = journal.Healthy
+        minePaused=caller.Actor.Individual.Paused,mineRejectNew=caller.Actor.Individual.Reject,
+        shutdownPlan=PlanStatus(),queued = queue.Pending, queue.Paused, queue.Stopped, queue.Epoch, queue.Locked, life.Pinned,
+        life.ShutdownAt, life.WhenNoSessions, life.IdlePlan, life.IdleDeadline, cfg.IdleSeconds, cfg.ExecutorIdleSeconds, cfg.IdleAction, cfg.StartupSeconds, auditHealthy = journal.Healthy
     };
 
     private Packet Format(Caller c, ClientCommand q, object value) =>

@@ -42,14 +42,23 @@ public sealed partial class Coordinator
         return PersistAsync(store,previous,write,token);
     }
 
-    private async Task PersistAsync(SettingsStore store,Settings previous,Settings? write,CancellationToken token)
+    private async Task PersistAsync(SettingsStore store,Settings previous,Settings? write,CancellationToken token,Func<bool>? valid=null)
     {
         try
         {
             var result=await Task.Run(()=>
             {
                 if(write==null) return store.Load();
-                store.Save(previous,write);
+                if(valid==null) store.Save(previous,write);
+                else store.Save(previous,write,replace=>
+                {
+                    lock(sync)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Protocol.Require(valid(),"ACCESS_CHANGED");
+                        replace();
+                    }
+                });
                 return write;
             },token);
             lock(sync)
@@ -70,9 +79,18 @@ public sealed partial class Coordinator
         Protocol.Require(!writingSettings,"BUSY");
         var saved=reload?.Invoke()??throw new ProtocolException("NO_CONFIG");
         saved.Validate();
-        var effective=SettingsPolicy.Reload(cfg,saved,out bool restart);
+        // Compare with live values, including a prior Save that has not yet been applied.
+        // A reload must never give a caller write access to a user-only field.
+        var diff=SettingsPolicy.Describe(saved,Effective).Where(f=>f.Saved!=f.Current).ToArray();
+        bool restart=diff.Any(f=>f.Effect==SettingEffect.Restart);
+        var changed=diff.Where(f=>f.Effect!=SettingEffect.Restart).ToArray();
+        bool Authorized()=>changed.All(f=>SettingsPolicy.CanWrite(f.Key,true) &&
+            (actor.Items.Length==0 || actor.HasItem("apply."+f.Key,Now)));
+        Protocol.Require(Authorized(),"SETTING_DENIED");
         var version=actor.Access.Version;
-        await ApplyRuntimeAsync(effective,()=>actor.Has(Rights.Runtime,Now) && actor.Access.Version==version,
+        var effective=changed.Length==0?Effective:
+            SettingsPolicy.Patch(Effective,changed.Select(f=>new SettingEdit(f.Key,f.Saved)),true);
+        await ApplyRuntimeAsync(effective,()=>actor.Has(Rights.Runtime,Now) && actor.Access.Version==version && Authorized(),
             token,saved);
         return Packet.Ok(new {restartRequired=restart});
     }

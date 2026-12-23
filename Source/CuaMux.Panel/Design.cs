@@ -1,16 +1,7 @@
-using System.Text.Json;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 
 namespace CuaMux.Panel;
-
-internal static class Labels
-{
-    private static readonly Dictionary<string,Dictionary<string,string>> values=JsonSerializer.Deserialize<
-        Dictionary<string,Dictionary<string,string>>>(typeof(Labels).Assembly.GetManifestResourceStream("Strings.json")!)!;
-    internal static string Language="zh";
-    internal static string Text(string key)=>values[Language].GetValueOrDefault(key,key);
-}
 
 internal sealed class Design(int dpi,string theme) : IDisposable
 {
@@ -101,7 +92,10 @@ internal sealed class Design(int dpi,string theme) : IDisposable
     }
     public FlowLayoutPanel Bar(params Control[] items)
     {
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=Padding.Empty,AutoScroll=true};
+        // This row only positions its children. A null name lets WinForms use the
+        // preceding label as the row's name, so Narrator repeats the entire prompt.
+        var bar=new FlowLayoutPanel{AccessibleName=string.Empty,Dock=DockStyle.Fill,WrapContents=false,
+            Margin=Padding.Empty,AutoScroll=true};
         bar.Controls.AddRange(items);return bar;
     }
     public Label Label(string name,string text,Font? font=null,Color? color=null)=>new()
@@ -109,7 +103,7 @@ internal sealed class Design(int dpi,string theme) : IDisposable
         Name=name,Text=text,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false,AutoEllipsis=true,
         Dock=DockStyle.Fill,Margin=Padding.Empty,Font=font??Normal,ForeColor=color??Ink
     };
-    public PanelButton Button(string id,string text,Action action,int width=0,bool accent=false,bool danger=false,Font? font=null)
+    public PanelButton Button(string id,string text,Action? action,int width=0,bool accent=false,bool danger=false,Font? font=null)
     {
         font??=ButtonFont;
         var button=new PanelButton(this){Name=id,AccessibleName=text,Text=text,UseMnemonic=false,
@@ -123,7 +117,7 @@ internal sealed class Design(int dpi,string theme) : IDisposable
             button.BackColor=Color.FromArgb(193,44,62);button.ForeColor=Color.White;
             button.FlatAppearance.BorderSize=0;
         }
-        button.Click+=(_,_)=>action();
+        if(action!=null) button.Click+=(_,_)=>action();
         return button;
     }
 
@@ -132,6 +126,11 @@ internal sealed class Design(int dpi,string theme) : IDisposable
         var box=new PanelCombo(this){Name=key,AccessibleName=Labels.Text(key),Width=U(width),Font=Normal,
             FlatStyle=contrast?FlatStyle.Standard:FlatStyle.Flat,DropDownStyle=ComboBoxStyle.DropDownList,
             BackColor=Card,ForeColor=Ink,Margin=new(0,U(5),U(8),0)};
+        if(key is "language" or "setting.gui.language")
+        {
+            int wanted=items.Max(s=>TextRenderer.MeasureText(s,Normal).Width)+U(40)+SystemInformation.VerticalScrollBarWidth;
+            box.DropDownWidth=Math.Clamp(wanted,box.Width,U(640));
+        }
         box.Items.AddRange(items);box.SelectedIndex=index;
         box.SelectionChangeCommitted+=(_,_)=>changed(box.CommittedIndex);
         return box;

@@ -103,7 +103,7 @@ internal static class Endpoint
                 if (handle != 0 && handle != -1)
                     Protocol.Require(SetHandleInformation(handle, 1 /* HANDLE_FLAG_INHERIT */, 0), "HANDLE_ISOLATION");
             }
-            using var manager = Process.Start(new ProcessStartInfo(Image, previous == null ? "--serve" : "--serve-window")
+            using var manager = Process.Start(new ProcessStartInfo(Image, previous==null ? "--serve" : previous.ReopenPanel ? "--serve-window" : "--serve-replacement")
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true

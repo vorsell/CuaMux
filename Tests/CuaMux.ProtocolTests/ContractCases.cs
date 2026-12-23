@@ -13,6 +13,51 @@ internal static partial class Suite
 
     private static void ContractCases()
     {
+        Test("global grants, custom scopes and page-only guidance retain explicit nulls", () =>
+        {
+            foreach(string? scope in new string?[]{null,"bound"})
+            {
+                var item=new GrantedItem("Read","observe",scope,100);
+                var actor=new PanelActor("actor","test",["Read"],1,100,false,Items:[item]);
+                var copy=DesktopPayload.Decode<PanelActor>(DesktopPayload.Encode(actor));
+                Check(copy.Items?.Single()==item);
+                var grant=new GroupGrant(null,[new("observe",scope,5)]);
+                var command=new PanelCommand(PanelAction.Grant,"actor",0,Selection:grant,GroupVersion:1);
+                var rpc=Wire.Request("grant","panel.action",command);
+                var received=Wire.Decode<RpcRequest>(Wire.Encode(rpc));
+                Check(received.Bind(ChannelKind.Panel) is PanelCommand {Selection:{Profile:null} choice} &&
+                    choice.Scopes.SequenceEqual(grant.Scopes));
+                Throws<ProtocolException>(()=>received.Bind(ChannelKind.Client));
+            }
+            var guide=new PanelGuide("guide","permissions",null);
+            Check(DesktopPayload.Decode<PanelGuide>(DesktopPayload.Encode(guide))==guide);
+            Throws<ProtocolException>(()=>Wire.Decode<GrantedItem>(
+                """{"key":"Read","group":"observe","until":100}"""u8),"INVALID_JSON");
+            return Task.CompletedTask;
+        });
+
+        Test("panel preferences accept language tags and grant adjustments preserve only unchanged scopes", () =>
+        {
+            var preference=new PanelCommand(PanelAction.Preferences,Language:"fr-CA",Theme:"system");
+            var wire=Wire.Request("locale","panel.action",preference);
+            Check(Wire.Decode<RpcRequest>(Wire.Encode(wire)).Bind(ChannelKind.Panel) is PanelCommand {Language:"fr-CA"});
+            Throws<ProtocolException>(()=>wire.Bind(ChannelKind.Client));
+            foreach(string tag in new[]{"","../en","fr_CA","fr--CA","en.json"})
+                Throws<ProtocolException>(()=>(preference with {Language=tag}).Validate());
+
+            var keep=new GroupScope("observe",Keep:true);
+            var grant=new GroupGrant(null,[keep,new("edit",Seconds:30)],Adjust:true);
+            var change=new PanelCommand(PanelAction.Grant,"actor",2,Selection:grant,GroupVersion:4);
+            var edit=Wire.Request("adjust","panel.action",change);
+            Check(Wire.Decode<RpcRequest>(Wire.Encode(edit)).Bind(ChannelKind.Panel) is
+                PanelCommand {Selection:{Adjust:true} choice} && choice.Scopes.SequenceEqual(grant.Scopes));
+            Throws<ProtocolException>(()=>edit.Bind(ChannelKind.Client));
+            Throws<ProtocolException>(()=>(change with {Selection=grant with {Adjust=false}}).Validate());
+            foreach(var bad in new[]{keep with {Seconds=1},keep with {Session="other"}})
+                Throws<ProtocolException>(()=>(change with {Selection=grant with {Scopes=[bad]}}).Validate());
+            return Task.CompletedTask;
+        });
+
         Test("only the panel channel accepts scoped user decisions", () =>
         {
             var notice=new PanelNotice(7,3);
@@ -46,6 +91,18 @@ internal static partial class Suite
             return Task.CompletedTask;
         });
 
+        Test("receipt mapping includes both the inset and the crop in physical window pixels",()=>
+        {
+            var frame=new FrameInfo("f",100,40,new(20,10,201,90),new(-1900,10,1920,1080),144,new(8,1,1904,1071));
+            var mapping=Wire.Value(FrameGeometry.ToWindow(frame)!);
+            Check(mapping.GetProperty("offsetX").GetInt32()==28 && mapping.GetProperty("offsetY").GetInt32()==11);
+            Check(mapping.GetProperty("scaleX").GetDouble()==2.01 && mapping.GetProperty("scaleY").GetDouble()==2.25);
+            Check(frame.Map(0,0)==(29,12) && frame.Map(99,39)==(227,99));
+            Check(FrameGeometry.ToWindow(frame with {ImageBounds=new(0,0,0,0)})==null);
+            Check(FrameGeometry.ToWindow(frame with {Source=new(1800,2,160,20)})==null);
+            return Task.CompletedTask;
+        });
+
         Test("scoped native operations reject a missing reference or mixed coordinate spaces", () =>
         {
             var frame=(ClientCommand)Request("ClientFrame").Bind(ChannelKind.Client);
@@ -71,6 +128,18 @@ internal static partial class Suite
                 Abilities:[Ability.Read,Ability.Read]).Validate());
             var raw=Encoding.UTF8.GetString(Example("Authorize")).Replace("\"actor\":", "\"library\":\"x\",\"actor\":");
             Throws<ProtocolException>(()=>Wire.Decode<RpcRequest>(Encoding.UTF8.GetBytes(raw)).Bind(ChannelKind.Executor));
+            return Task.CompletedTask;
+        });
+
+        Test("client command examples bind batches, single-use approvals and stop plans only on client channels",()=>
+        {
+            foreach(string name in new[]{"ClientBatch","ClientStopPlan","ClientApprovedClose"})
+            {
+                var request=Request(name);
+                var command=(ClientCommand)request.Bind(ChannelKind.Client);
+                command.Validate();
+                Throws<ProtocolException>(()=>request.Bind(ChannelKind.Executor));
+            }
             return Task.CompletedTask;
         });
 
@@ -129,6 +198,54 @@ internal static partial class Suite
             return Task.CompletedTask;
         });
 
+        Test("control metadata selectors are bounded find filters, not input or invocation arguments",()=>
+        {
+            var find=new ClientCommand(CommandKind.Find,AutomationId:"RunButton",Actions:["invoke","toggle"],
+                Field:"actions",Search:"^inv",Regex:true);
+            var wire=Wire.Request("ax","client.command",find);
+            Check(Wire.Decode<RpcRequest>(Wire.Encode(wire)).Bind(ChannelKind.Client)
+                is ClientCommand {AutomationId:"RunButton",Actions:["invoke","toggle"],Field:"actions"});
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Tree,AutomationId:"x").Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Run,Actions:["toggle"],
+                Steps:[new(ActionKind.Press,Key:"f8")]).Validate());
+            Throws<ProtocolException>(()=>(find with {Actions=[]}).Validate());
+            Throws<ProtocolException>(()=>(find with {Actions=["bad action"]}).Validate());
+            Throws<ProtocolException>(()=>(find with {Actions=Enumerable.Repeat("invoke",33).ToArray()}).Validate());
+            Throws<ProtocolException>(()=>(find with {AutomationId=new string('x',513)}).Validate());
+            Throws<ProtocolException>(()=>(find with {Field="token"}).Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Find,Field:"automationId").Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Element,Element:"e",Field:"actions").Validate());
+            return Task.CompletedTask;
+        });
+
+        Test("window selectors, input preconditions and conditional reads have distinct contracts",()=>
+        {
+            new ClientCommand(CommandKind.WaitWindow,Title:"Editor",ProcessId:10,IntervalMs:100).Validate();
+            new ClientCommand(CommandKind.Find,ExactName:"A",States:["enabled","focused"],Interactive:true).Validate();
+            new ClientCommand(CommandKind.Element,Element:"e",Field:"value",Count:2).Validate();
+            new ClientStep(ActionKind.Press,Key:"f5",WaitForFocus:true,WaitForPointerInside:true).Validate();
+            foreach(var kind in new[]{ActionKind.WaitChange,ActionKind.WaitStable,ActionKind.WaitFocus,ActionKind.WaitPointerInside})
+            {
+                var wait=new ClientStep(kind,IntervalMs:100);
+                wait.Validate();
+                Check(!wait.Writes && Permission.Required(kind)==Ability.Read);
+                var req=new Execute(SampleScope,1,new("w",SampleScope.Generation),
+                    [new(StepKind.Desktop,Operation:wait)],1000,Environment.TickCount64+1000);
+                var result=ExecutionResult.Interrupted(req,Failure.Cancelled,true);
+                result.Match(req);
+                Check(result.Steps[0].ReadSubmitted && result.Steps[0].Dispatch==Dispatch.NotSent);
+            }
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.WaitWindow).Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Tree,Id:"old").Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.History,ExactName:"x").Validate());
+            Throws<ProtocolException>(()=>new ClientCommand(CommandKind.Element,Field:"name").Validate());
+            Throws<ProtocolException>(()=>new ClientStep(ActionKind.WaitChange,Samples:3).Validate());
+            Throws<ProtocolException>(()=>new ClientStep(ActionKind.WaitStable,Samples:1).Validate());
+            Throws<ProtocolException>(()=>new ClientStep(ActionKind.WaitFocus,IntervalMs:0).Validate());
+            Throws<ProtocolException>(()=>new ClientStep(ActionKind.Activate,WaitForFocus:true).Validate());
+            Throws<ProtocolException>(()=>new ClientStep(ActionKind.WaitStable,Region:[1,1,0,1]).Validate());
+            return Task.CompletedTask;
+        });
         Test("minor downgrade and handshake binding", () =>
         {
             var hello = new Hello(ChannelKind.Executor, new(1, 99), SampleScope);

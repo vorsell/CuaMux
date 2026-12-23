@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": "request_ClientStopPlan",
+  "method": "client.command",
+  "params": {
+    "action": "stop",
+    "includeSelf": true,
+    "rejectNewTasks": true
+  }
+}

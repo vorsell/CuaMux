@@ -17,7 +17,7 @@ internal sealed class PanelHost(Coordinator state,string instance)
         while(!token.IsCancellationRequested && !state.Exiting.IsCompleted)
         {
             var plan=state.PanelPlan();
-            if(!plan.Wanted) { await plan.Changed.WaitAsync(token);continue; }
+            if(!plan.Wanted) { await Task.WhenAny(plan.Changed,state.Exiting).WaitAsync(token);continue; }
             string? failure=null;
             try { await ServeAsync(plan.Generation,token); }
             catch(OperationCanceledException) when(token.IsCancellationRequested) { return; }

@@ -98,12 +98,14 @@ internal static partial class Suite
         });
         Test("grant defaults, policy reload, explicit duration, unavailable audit and emergency", async () =>
         {
-            await using var h = new Host();
+            await using var h = new Host(new(){Requests=new(Elevation:ReviewMode.TwoStep)});
             Data(await h.Run(h.A,new(Acquire,"window")));
             var request = new ClientCommand(Request,Kind:ApprovalKind.Elevation);
             var before = Data(await h.Run(h.A,request));
             Check(before.GetProperty("durationSeconds").GetInt32()==300 && before.GetProperty("maxOperations").GetInt32()==10);
-            h.Options = h.Options with { Elevation=new() { Grant=new(20,3) }, Requests=new(Elevation:ReviewMode.TwoStep) };
+            h.Options = h.Options with { Elevation=new() { Grant=new(20,3) }, Requests=new() };
+            Code(await h.Run(h.A,new(Reload)),"SETTING_DENIED");
+            h.Options=h.Options with {Requests=new(Elevation:ReviewMode.TwoStep)};
             Data(await h.Run(h.A,new(Reload)));
             Check(Data(await h.Run(h.A,new(Requests)))[0].GetProperty("maxOperations").GetInt32()==10);
             Data(await h.Run(h.A,new(Withdraw,Id:before.GetProperty("requestId").GetString())));

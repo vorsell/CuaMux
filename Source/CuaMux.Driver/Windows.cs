@@ -17,6 +17,10 @@ internal static class Windows
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint h);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint h,out int pid);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint h,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint h,out Rect rect);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(nint h,ref Point point);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd,ref Point origin);
+    [DllImport("user32.dll")] private static extern nint MonitorFromRect(ref Rect rect,uint flags);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint h);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint h);
     [DllImport("user32.dll")] private static extern bool IsZoomed(nint h);
@@ -35,6 +39,19 @@ internal static class Windows
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process,uint flags,StringBuilder value,ref int size);
 
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out System.Drawing.Point point);
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(System.Drawing.Point point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint h, uint mode);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    internal static bool Hit(nint h,Point p) => GetAncestor(WindowFromPoint(p),2)==h;
+    internal static bool MovePointer(Point p) => SetCursorPos(p.X,p.Y);
+    internal static bool At(Point expected) => GetCursorPos(out var p) && p==expected;
+
+    // A pointer guard concerns the unobscured client area. Hit alone includes window chrome.
+    internal static bool PointerInside(nint h) => GetCursorPos(out var p) && Hit(h,p) && InClientArea(h,p);
+    internal static bool InClientArea(nint h,Point screen) =>
+        !IsIconic(h) && ScreenToClient(h,ref screen) && GetClientRect(h,out var rect) &&
+        screen.X>=rect.Left && screen.Y>=rect.Top && screen.X<rect.Right && screen.Y<rect.Bottom;
     internal static bool Focused(nint h) => GetForegroundWindow()==h;
     internal static Target? Inspect(nint hwnd,int pid,string app,string id,long revision)
     {
@@ -75,7 +92,12 @@ internal static class Windows
         var bounds=new Bounds(rect.Left,rect.Top,rect.Right-rect.Left,rect.Bottom-rect.Top);
         var state=IsIconic(hwnd)?"minimized":IsZoomed(hwnd)?"maximized":"normal";
         var key=new Identity(hwnd,pid,thread,started,cls.ToString(),revision);
-        return new(key,new(id,title.ToString(),pid,app,privilege,bounds,(int)GetDpiForWindow(hwnd),state,GetForegroundWindow()==hwnd));
+        var origin=Point.Empty;
+        Bounds? client=state!="minimized" && GetClientRect(hwnd,out var area) && ClientToScreen(hwnd,ref origin)
+            ? new(origin.X-rect.Left,origin.Y-rect.Top,area.Right,area.Bottom) : null;
+        bool onScreen=state!="minimized" && bounds.Width>0 && bounds.Height>0 && MonitorFromRect(ref rect,0)!=0;
+        return new(key,new(id,title.ToString(),pid,app,privilege,bounds,(int)GetDpiForWindow(hwnd),state,
+            GetForegroundWindow()==hwnd,PointerInside(hwnd),client,onScreen));
     }
 
     internal static bool WindowCommand(ActionKind kind) => kind is ActionKind.Activate or ActionKind.Minimize or
@@ -86,7 +108,7 @@ internal static class Windows
         ActionKind.Minimize => ShowWindowAsync(h,7),
         ActionKind.Maximize => ShowWindowAsync(h,3),
         ActionKind.Restore => ShowWindowAsync(h,9),
-        ActionKind.Move => SetWindowPos(h,0,step.X!.Value,step.Y!.Value,0,0,0x4015),
+        ActionKind.Move => SetWindowPos(h,0,(int)step.X!.Value,(int)step.Y!.Value,0,0,0x4015),
         ActionKind.Resize => SetWindowPos(h,0,0,0,step.Width!.Value,step.Height!.Value,0x4016),
         ActionKind.Close => PostMessage(h,0x10,0,0),
         _ => false

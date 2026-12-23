@@ -5,31 +5,57 @@ namespace CuaMux.Manager;
 
 public sealed partial class Coordinator
 {
-    private Task<Packet> Submit(Caller c, ClientCommand q, CancellationToken token)
+    private void CheckFrame(Binding binding,ClientStep step)
     {
-        Protocol.Require(!switchingHotkey || q.Queue,"BUSY");
+        if(!step.Coordinate) return;
+        if(step.Frame!=null)
+        {
+            Protocol.Require(binding.Frame?.Id==step.Frame && binding.FrameUntil>Now,"STALE_FRAME");
+            Protocol.Require(FrameGeometry.ToWindow(binding.Frame!)!=null,"OUTSIDE_FRAME");
+        }
+        else Protocol.Require(!cfg.Input.Requires(step.Space),"FRAME_REQUIRED");
+    }
+
+    private Task<Packet> Submit(Caller c,ClientCommand q,CancellationToken token,CancellationToken disconnected=default)
+    {
+        if(Admission(q) is {} refusal) return Task.FromResult(refusal);
+        Protocol.Require(!launchingApplication && (!switchingHotkey || q.Queue),"BUSY");
         var s = registry.Require(c, q.Session, Now);
+        if(q.WindowId!=null || q.ProcessId!=null)
+            Protocol.Require((q.WindowId==null || q.WindowId==s.Window) &&
+                (q.ProcessId==null || q.ProcessId==s.Details?.Pid),"STALE_TARGET");
         var steps = q.Steps ?? [new(q.Action switch
         {
             CommandKind.Click => ActionKind.Click,
             CommandKind.Shot => ActionKind.Capture,
             _ => ActionKind.Tree
         }, Foreground: q.Foreground)];
+        Protocol.Require(steps.Length<=cfg.Batch.MaxSteps &&
+            steps.Count(x=>x.Action==ActionKind.Capture)<=cfg.Batch.MaxCaptures,"BATCH_LIMIT");
         if (!worker.Simulated)
         {
-            bool changed=false;
+            bool changed=false, captured=false;
             foreach(var op in steps)
             {
                 Protocol.Require(!op.Unsupported,"UNSUPPORTED");
-                Protocol.Require(op.Action!=ActionKind.Click || op.Frame!=null || op.Element!=null,"REFERENCE_REQUIRED");
-                Protocol.Require(!changed || op.Frame==null && op.Snapshot==null,"STALE_REFERENCE");
-                trees.Check(s,op);
+                Protocol.Require(op.Action!=ActionKind.Click || op.Coordinate || op.Element!=null,"REFERENCE_REQUIRED");
+                if(op.Frame=="latest") Protocol.Require(captured,"STALE_REFERENCE");
+                else
+                {
+                    Protocol.Require(!changed || op.Frame==null && op.Snapshot==null,"STALE_REFERENCE");
+                    CheckFrame(s,op);
+                    trees.Check(s,op);
+                }
+                if(op.Action==ActionKind.Capture) captured=true;
+                if(op.Writes) captured=false;
                 changed |= op.Writes || op.Action is ActionKind.Capture or ActionKind.Tree or ActionKind.Probe;
             }
         }
-        else Protocol.Require(steps.All(x=>x.Action is ActionKind.Click or ActionKind.Wait or ActionKind.Tree
-            or ActionKind.Probe or ActionKind.Capture),"UNSUPPORTED");
+        else Protocol.Require(steps.All(x=>!x.WaitForFocus && !x.WaitForPointerInside &&
+            x.Action is ActionKind.Click or ActionKind.Wait or ActionKind.Tree or ActionKind.Probe or ActionKind.Capture),"UNSUPPORTED");
         var ttl = q.Queue ? (q.TtlSeconds ?? cfg.Queue.TtlSeconds) * 1000 : q.TimeoutMs;
+        if (q.Queue && steps.Any(x => x.ConditionalWait || x.Guarded))
+            ttl = Math.Min(ttl,q.TimeoutMs);
         var privileged=steps.Where(step=>RequiresBroker(s,q,step)).ToArray();
         var grant=privileged.Length==0?null:s.Grant;
         if(privileged.Length>0)
@@ -38,13 +64,15 @@ public sealed partial class Coordinator
             foreach(var step in privileged) CheckAbility(grant!,step);
             Protocol.Require(grant!.Remaining>=privileged.Length,"GRANT_QUOTA");
         }
-        var job = new Job(s, q, steps, Now, ttl, queue.Epoch) {Grant=grant};
+        if(Authorize(c,s,q,steps,out var ticket) is {} pending) return Task.FromResult(pending);
+        var job = new Job(s, q, steps, Now, ttl, queue.Epoch) {Grant=grant,DecisionTicket=ticket};
         try { queue.Add(job, cfg.Queue, Now); }
         catch { job.Cancel.Dispose(); throw; }
+        UseDecision(c,ticket,job.Id);
         life.Activity(Now);
         journal.Write(new(Now, "Job", "Accepted", c.Id, s.Id, job.Id));
         Pump();
-        return q.Queue ? Task.FromResult(Packet.Ok(new { taskId = job.Id, expires = job.Until })) : AwaitAsync(job, token);
+        return q.Queue ? Task.FromResult(Packet.Ok(new { taskId = job.Id, expires = job.Until })) : AwaitAsync(job,token,disconnected);
     }
 
     private bool RequiresBroker(Binding s,ClientCommand q,ClientStep step) =>
@@ -59,14 +87,15 @@ public sealed partial class Coordinator
     private static void CheckAbility(Ticket grant,ClientStep step) =>
         Protocol.Require(Permission.Required(step.Action) is {} ability && grant.Abilities.Contains(ability),"SCOPE_DENIED");
 
-    private async Task<Packet> AwaitAsync(Job job, CancellationToken token)
+    private async Task<Packet> AwaitAsync(Job job,CancellationToken token,CancellationToken disconnected)
     {
         using var registration = token.Register(() =>
         {
             lock (sync)
             {
                 if (job.Completion.Task.IsCompleted) return;
-                job.CancelReason = job.Budget.RemainingMs == 0 ? "DEADLINE_EXPIRED" : "CANCELLED";
+                // The request timer starts before the job timer. Only a caller disconnect is a cancellation.
+                job.CancelReason ??= disconnected.IsCancellationRequested ? "CANCELLED" : "DEADLINE_EXPIRED";
                 _ = job.Cancel.CancelAsync();
             }
         });
@@ -82,9 +111,11 @@ public sealed partial class Coordinator
     private async Task RunAsync(Job job)
     {
         var b = job.Binding;
-        var results = new List<StepResult>();
+        var results = job.Receipts;
         Attachment? attachment = null;
         ReadOnlyMemory<byte> content = default;
+        var images=new List<CapturedImage>();
+        int length=0;
         string? failure = null;
         object? treeView=null;
         FrameInfo? frame=null;
@@ -94,17 +125,22 @@ public sealed partial class Coordinator
             for (int index = 0; index < job.Steps.Length; index++)
             {
                 var step = job.Steps[index];
+                if(step.Frame=="latest") step=step with {Frame=frame?.Id??throw new ProtocolException("STALE_FRAME")};
+                if (step.Guarded && !worker.Simulated)
+                    await WaitForInputAsync(job,step);
+                long? captureRevision=null;
                 Task<Transport.Reply> sending;
                 Ticket? usingGrant=null;
                 lock (sync)
                 {
                     Sweep();
                     failure = queue.Invalid(job, registry, worker.Generation, Now);
-                    if (failure != null || closing || queue.Paused || b.Paused)
+                    if (failure != null || closing || queue.Blocks(job))
                     {
                         failure ??= "PAUSED";
                         break;
                     }
+                    Protocol.Require(OperationPolicy.Pick(cfg,job.Steps)==(job.DecisionTicket?.Required??ActionPolicy.Direct),"POLICY_CHANGED");
                     if(RequiresBroker(b,job.Request,step))
                     {
                         usingGrant=job.Grant;
@@ -113,16 +149,23 @@ public sealed partial class Coordinator
                     }
                     if(!worker.Simulated)
                     {
+                        CheckFrame(b,step);
                         trees.Check(b,step);
                         if(step.Writes || step.Action is ActionKind.Tree or ActionKind.Probe)
                         {
                             Invalidate(b.Window,step.Writes);
                             if(step.Action==ActionKind.Probe) PublishPending(b);
                         }
-                        if(step.Action==ActionKind.Capture) b.Frame=null;
+                        // Shots may run beside another binding's input. Reject a frame that
+                        // starts during a write or is overtaken by a later invalidation.
+                        job.Writing=step.Writes;
+                        if(step.Action==ActionKind.Capture)
+                        {
+                            b.InvalidateFrame();
+                            if(!queue.Writing(b.Window)) captureRevision=b.FrameRevision;
+                        }
                     }
-                    journal.Write(new(Now, step.Action.ToString(), "Dispatching", b.Caller.Id, b.Id, job.Id, index,
-                        Generation: b.Generation));
+                    journal.Write(AuditEvent.Dispatching(Now,step,b.Caller.Id,b.Id,job.Id,index,b.Generation));
                     if(usingGrant!=null)
                     {
                         Protocol.Require(journal.Healthy,"ELEVATION_UNAVAILABLE");
@@ -146,21 +189,23 @@ public sealed partial class Coordinator
                     acquired=DesktopPayload.Decode<AxTree>(reply.Content);
                 lock (sync)
                 {
+                    job.Writing=false;
                     if(usingGrant!=null) Sweep();
                     execution.Record(result);
                     results.Add(result);
                     journal.Write(new(Now, result.Status.ToString(), result.Dispatch.ToString(), b.Caller.Id, b.Id, job.Id, index,
-                        Generation: b.Generation));
+                        Generation: b.Generation,Effect:result.Effect?.ToString()));
                     job.Wrote |= step.Writes && result.Dispatch != Dispatch.NotSent;
                     failure = queue.Invalid(job, registry, worker.Generation, Now);
                     if (result.Status != StepStatus.Completed) failure ??= result.Error?.ToString() ?? "FAILED";
                     if (failure != null) break;
-                    if(reply.Result.Observed!=null) observed=b.Details=reply.Result.Observed;
+                    bool staleShot=step.Action==ActionKind.Capture && !worker.Simulated && captureRevision!=b.FrameRevision;
+                    if(!staleShot && reply.Result.Observed!=null) observed=b.Details=reply.Result.Observed;
                     if(acquired!=null)
                     {
                         if(step.Action==ActionKind.Tree)
                         {
-                            trees.Save(b,acquired,cfg.Desktop);
+                            trees.Save(b,acquired,cfg.Desktop,Now);
                             treeView=Trees.View(acquired,!job.Steps.Skip(index+1).Any(s=>s.Writes ||
                                 s.Action is ActionKind.Tree or ActionKind.Probe),job.Request);
                         }
@@ -175,23 +220,57 @@ public sealed partial class Coordinator
                     }
                     if (step.Action == ActionKind.Capture)
                     {
-                        frame=b.Frame=reply.Result.Frame;
-                        attachment = reply.Result.Attachment;
-                        content = reply.Content;
+                        frame=reply.Result.Frame;
+                        if(worker.Simulated && reply.Result.Attachment==null) continue;
+                        var meta=reply.Result.Attachment??throw new ProtocolException("MISSING_IMAGE");
+                        Protocol.Require(reply.Content.Length<=cfg.Batch.MaxTotalMiB*1024*1024-length,"BATCH_BYTES");
+                        var seconds=step.FrameMaxAgeSeconds??cfg.Input.FrameMaxAgeSeconds;
+                        long expiresAt=seconds==0 ? long.MaxValue : Now+seconds*1000L;
+                        images.Add(new(index,frame,meta,reply.Content,length,expiresAt,staleShot));
+                        length+=reply.Content.Length;
+                        if(!staleShot)
+                        {
+                            b.Frame=frame;
+                            b.FrameUntil=expiresAt;
+                        }
                     }
                 }
             }
         }
-        catch (OperationCanceledException) { failure = job.CancelReason ?? "CANCELLED"; }
+        catch (OperationCanceledException)
+        {
+            failure = job.CancelReason ?? (job.Budget.RemainingMs == 0 ? "DEADLINE_EXPIRED" : "CANCELLED");
+        }
         catch (ProtocolException e) { failure = e.Message; }
         catch (Exception) { failure = "EXECUTION_FAILED"; }
+        if(failure==null && images.Count!=0)
+        {
+            if(images.Count==1) (attachment,content)=(images[0].Meta,images[0].Data);
+            else
+            {
+                var bundle=new byte[length];
+                foreach(var image in images) image.Data.CopyTo(bundle.AsMemory(image.Offset));
+                content=bundle;
+                attachment=new(Protocol.NewId(),"application/octet-stream",length);
+            }
+        }
         lock (sync)
         {
             failure ??= queue.Invalid(job, registry, worker.Generation, Now);
             if(job.CancelReason=="STOPPED") failure="STOPPED";
             if (failure == null) b.Renew(Now, null);
             execution.Finish(job,results.Count);
-            var detail = new { taskId = job.Id, steps = results, snapshot = b.Snapshot, frame, observed,
+            long receiptTime=Now;
+            var captures=images.Count==0 ? null : images.Select(image=>
+                image.Describe(b.Frame?.Id,receiptTime,job.Grant is {Remaining:<=0})).ToArray();
+            var last=captures?.LastOrDefault();
+            if(failure==null && captures!=null)
+                foreach(var capture in captures)
+                    if(capture.ActionableReason!=null)
+                        journal.Write(new(receiptTime,"Frame",capture.ActionableReason,b.Caller.Id,b.Id,job.Id,
+                            capture.Step,Generation:b.Generation));
+            var detail = new {captures,taskId = job.Id, steps = results, snapshot = b.Snapshot, frame, observed,
+                frameActionable=last?.Actionable,frameActionableReason=last?.ActionableReason,frameToWindow=last?.FrameToWindow,
                 accessibility = b.Accessibility, tree = treeView ?? (job.Steps.Any(s =>
                 s.Action is ActionKind.Tree or ActionKind.Probe) ? b.Tree : null) };
             // Clear old privileged pages before caching this operation's final receipt.
@@ -206,6 +285,7 @@ public sealed partial class Coordinator
                 : attachment != null ? new(ClientReply.Done(detail) with { Attachment = attachment }, content)
                 : Format(b.Caller, job.Request, detail);
             journal.Write(new(Now, "Job", packet.Reply.Code, b.Caller.Id, b.Id, job.Id));
+            if(job.DecisionTicket is {} t) approvals.End(t,Now,Decision.Exhausted);
             queue.Finish(job, packet, Now, cfg);
             Sweep();
             Pump();
@@ -224,14 +304,16 @@ public sealed partial class Coordinator
             probes.Remove(b.Window);
         }
         approvals.Invalidate(Now, b);
-        foreach (var a in registry.Actors.Where(a => a.Access.Session == b.Id))
-            registry.Assign(a, Rights.None, null, 0);
+        foreach(var a in registry.Actors)
+            if(a.Items.Any(x=>x.Session==b.Id)) a.ReplaceItems(a.Items.Where(x=>x.Session!=b.Id).ToArray(),a.Profile);
+            else if(a.Access.Session==b.Id) registry.Assign(a,Rights.None,null,0);
         journal.Write(new(Now, "Lease", reason, b.Caller.Id, b.Id));
         SweepJobs();
     }
 
     private void SweepJobs() => queue.Sweep(registry, worker.Generation, Now, cfg, (job, code) =>
     {
+        if(job.DecisionTicket is {} ticket) approvals.End(ticket,Now,Decision.Cancelled);
         execution.Finish(job,0);
         journal.Write(new(Now, "Job", code, job.Binding.Caller.Id, job.Binding.Id, job.Id));
     });
@@ -240,12 +322,14 @@ public sealed partial class Coordinator
     {
         var now = Now;
         registry.Sweep(now);
+        foreach(var s in registry.Sessions.Where(binding=>binding.Frame!=null && binding.FrameUntil<=now)) s.InvalidateFrame();
         var generation = worker.Generation;
         foreach (var s in registry.Sessions.Where(s => s.Expires <= now || s.Generation != generation).ToArray())
             Drop(s, s.Expires <= now ? "Expired" : "Disconnected");
         approvals.Sweep(cfg, now);
         CheckGrants(now);
         cache.Expire(now, cfg.Results);
+        trees.Expire(now,cfg.Desktop.SnapshotIdleSeconds);
         SweepJobs();
     }
 
@@ -278,7 +362,7 @@ public sealed partial class Coordinator
             foreach (var binding in registry.Sessions)
             {
                 trees.Forget(binding);
-                binding.Snapshot = null; binding.Tree = null; binding.Frame=null; binding.Accessibility=null;
+                binding.Snapshot = null; binding.Tree = null; binding.InvalidateFrame(); binding.Accessibility=null;
             }
             summaries.Clear();
             Sweep();
@@ -295,6 +379,8 @@ public sealed partial class Coordinator
             TryAutoResume();
             ObserveTray();
             // An on-demand panel launch or restart must survive the gap between two processes.
+            CheckPlan();
+            if(closing) return;
             var action = life.Evaluate(Now, cfg, queue.Busy || waking > 0 || writingSettings,
                 approvals.Waiting, registry.Count > 0, queue.Stopped, !retiring && worker.Generation != null,
                 gui.Wanted && gui.Mode!=GuiMode.Off);

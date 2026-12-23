@@ -6,8 +6,9 @@ namespace CuaMux.Manager;
 // Binding is the read boundary. Mutation invalidates write eligibility across the physical window.
 internal sealed class Trees
 {
-    private sealed record Entry(Binding Binding, AxTree Tree, long Size)
+    private sealed record Entry(Binding Binding, AxTree Tree, long Size,WindowInfo? Window,long now)
     {
+        public long Used { get; set; }=now;
         public bool Actionable { get; set; } = true;
     }
     private readonly List<Entry> items = [];
@@ -42,9 +43,10 @@ internal sealed class Trees
     }
     public void Forget(Binding binding) => items.RemoveAll(e=>e.Binding==binding);
 
-    public void Save(Binding b,AxTree tree,DesktopSettings cfg)
+    public void Save(Binding b,AxTree tree,DesktopSettings cfg,long now=0)
     {
-        var bytes=tree.Nodes.Sum(n=>384L+2L*(n.Name.Length+n.Role.Length+(n.Value?.Length??0)));
+        var bytes=tree.Nodes.Sum(n=>512L+2L*(n.Name.Length+n.Role.Length+(n.Value?.Length??0)+
+            (n.AutomationId?.Length??0))+(n.Actions?.Sum(action=>32L+2L*action.Length)??0));
         long cap=cfg.CacheMiB*1048576L;
         var protectedSize=items.Where(e=>e.Binding!=b && e.Binding.Snapshot==e.Tree.Id).Sum(e=>e.Size);
         Protocol.Require(bytes+protectedSize<=cap,"SNAPSHOT_CAPACITY");
@@ -52,7 +54,7 @@ internal sealed class Trees
         while(items.Count(e=>e.Binding==b)>=cfg.Snapshots) items.Remove(items.First(e=>e.Binding==b));
         while(items.Sum(e=>e.Size)+bytes>cap)
             items.Remove(items.First(e=>e.Binding==b || e.Binding.Snapshot!=e.Tree.Id));
-        items.Add(new(b,tree,bytes));
+        items.Add(new(b,tree,bytes,b.Details,now));
         b.Snapshot=tree.Id;
     }
 
@@ -67,13 +69,27 @@ internal sealed class Trees
         if(step.Frame!=null) Protocol.Require(b.Frame?.Id==step.Frame,"STALE_FRAME");
     }
 
-    private Entry Get(Binding b,string? id)
+    public void Expire(long now,int seconds)
+    {
+        if(seconds>0) items.RemoveAll(e=>e.Binding.Snapshot!=e.Tree.Id && e.Used+seconds*1000L<=now);
+    }
+    public object Remove(Binding b,ClientCommand q)
+    {
+        bool current=q.IncludeCurrent==true;
+        if(q.Id!=null && q.Id==b.Snapshot && !current) throw new ProtocolException("CURRENT_SNAPSHOT");
+        int removed=items.RemoveAll(e=>e.Binding==b && (q.Id==null || q.Id==e.Tree.Id) &&
+            (current || b.Snapshot!=e.Tree.Id));
+        Protocol.Require(q.Id==null || removed>0,"NO_SNAPSHOT");
+        if(current && (q.Id==null || q.Id==b.Snapshot)) { b.Snapshot=null; b.Tree=null; }
+        return new {removed,current=b.Snapshot};
+    }
+    private Entry Get(Binding b,string? id,long now)
     {
         var entry=items.Find(x=>x.Binding==b && x.Tree.Id==(id??b.Snapshot)) ?? throw new ProtocolException("NO_SNAPSHOT");
-        items.Remove(entry); items.Add(entry);
+        entry.Used=now; items.Remove(entry); items.Add(entry);
         return entry;
     }
-    public static object View(AxTree tree,bool actionable, ClientCommand cmd)
+    public static object View(AxTree tree,bool actionable, ClientCommand cmd,FrameInfo? projection=null)
     {
         var selected=tree.Nodes.AsEnumerable();
         var byId=tree.Nodes.ToDictionary(n=>n.Id);
@@ -81,14 +97,18 @@ internal sealed class Trees
         {
             if(!byId.TryGetValue(cmd.Node,out var parent)) throw new ProtocolException("NO_NODE");
             var keep=new HashSet<string>{parent.Id};
-            selected=selected.Where(n=>n.Parent!=null && keep.Contains(n.Parent) && keep.Add(n.Id));
+            // Search includes the requested root. Browsing a node lists its children.
+            selected=selected.Where(n=>n.Id==parent.Id ? cmd.Action==CommandKind.Find :
+                n.Parent!=null && keep.Contains(n.Parent) && keep.Add(n.Id));
         }
         if(cmd.Depth is int depth)
         {
-            int start=cmd.Node==null ? 0 : byId[cmd.Node].Depth+1;
+            int start=cmd.Node==null ? 0 : byId[cmd.Node].Depth+(cmd.Action==CommandKind.Find?0:1);
             selected=selected.Where(n=>n.Depth<=start+depth);
         }
         if(cmd.Role!=null) selected=selected.Where(n=>n.Role.Equals(cmd.Role,StringComparison.OrdinalIgnoreCase));
+        if(cmd.Action==CommandKind.Find)
+            selected=selected.Where(n=>Elements.Matches(n,cmd));
         if(cmd.Search!=null)
         {
             try
@@ -100,7 +120,7 @@ internal sealed class Trees
                 selected=selected.Where(n=>
                 {
                     Protocol.Require(Environment.TickCount64-start<500,"SEARCH_TIMEOUT");
-                    return expression.IsMatch(n.Name) || expression.IsMatch(n.Value??"");
+                    return Elements.MatchesText(n,cmd.Field,expression);
                 }).ToArray();
             }
             catch(RegexMatchTimeoutException){ throw new ProtocolException("SEARCH_TIMEOUT"); }
@@ -115,59 +135,38 @@ internal sealed class Trees
         {
             var parent=n.Parent??"";
             if(page.Count>=take || cmd.MaxChildren!=null && counts.GetValueOrDefault(parent)>=cmd.MaxChildren) break;
-            size+=Wire.Encode(n).Length+1;
+            var preview=Elements.Preview(n,projection);
+            size+=Wire.Encode(preview).Length+1;
             if(!cmd.Paged && size>160000) break;
             counts[parent]=counts.GetValueOrDefault(parent)+1;
-            page.Add(n);
+            page.Add(preview);
             cursor++;
         }
         return new { snapshotId=tree.Id, actionable, tree.Complete, total=tree.Nodes.Length, matches=hits.Length,
             offset,nodes=page,nextOffset=cursor<hits.Length?(int?)cursor:null };
     }
-    public Func<object> Read(Binding b,ClientCommand q)
+    public Func<object> Read(Binding b,ClientCommand q)=>Read(b,q,0,out _);
+    public Func<object> Read(Binding b,ClientCommand q,long now,out Func<bool> valid)
     {
+        valid=()=>true;
         if(q.Action==CommandKind.Snapshots)
         {
             var records=items.Where(e=>e.Binding==b).Select(e=>new {snapshotId=e.Tree.Id,current=e.Tree.Id==b.Snapshot,
-                e.Actionable,count=e.Tree.Nodes.Length,e.Tree.Complete}).ToArray();
+                e.Actionable,e.Used,count=e.Tree.Nodes.Length,e.Tree.Complete}).ToArray();
             return ()=>records;
         }
-        var current=Get(b,q.Id);
+        var current=Get(b,q.Id,now);
+        var previous=q.Action==CommandKind.Diff?Get(b,q.Against,now):null;
         bool actionable=current.Actionable;
-        if(q.Action!=CommandKind.Diff) return ()=>View(current.Tree,actionable,q);
-        var previous=Get(b,q.Against);
+        var frame=q.Projection==null?null:b.Frame;
+        if(q.Projection!=null)
+            Protocol.Require(frame!=null && frame.Id==q.Projection && current.Window?.Bounds==frame.Window &&
+                current.Window.Dpi==frame.Dpi,"STALE_FRAME");
+        valid=()=>items.Contains(current) && (previous==null || items.Contains(previous)) &&
+            current.Actionable==actionable && (frame==null || b.Frame==frame);
+        if(q.Action==CommandKind.Element) return ()=>Elements.Detail(current.Tree,actionable,q,frame);
+        if(previous==null) return ()=>View(current.Tree,actionable,q,frame);
         return ()=>Diff(previous.Tree,current.Tree,q);
     }
-
-    internal static object Diff(AxTree old,AxTree current,ClientCommand q)
-    {
-        // No node token is assumed stable. Duplicate semantic paths remain candidates.
-        static Dictionary<string,AxNode[]> Group(AxTree t)
-        {
-            var paths=new Dictionary<string,string>();
-            return t.Nodes.GroupBy(n=>
-            {
-                var parent=n.Parent==null?"":paths.GetValueOrDefault(n.Parent,"?");
-                var path=parent+"/"+n.Role+"["+n.Name.Length+"]"+n.Name;
-                paths[n.Id]=path.Length>4096 ? path[^4096..] : path;
-                return paths[n.Id];
-            }).ToDictionary(g=>g.Key,g=>g.ToArray());
-        }
-        var before=Group(old); var after=Group(current);
-        var changes=new List<object>();
-        foreach(var key in before.Keys.Union(after.Keys))
-        {
-            var a=before.GetValueOrDefault(key,[]);
-            var b=after.GetValueOrDefault(key,[]);
-            if(a.Length==b.Length && a.Zip(b).All(p=>p.First.Value==p.Second.Value &&
-                p.First.Enabled==p.Second.Enabled && p.First.Screen==p.Second.Screen)) continue;
-            string kind=a.Length==0?"added":b.Length==0?"removed":"changed";
-            bool uncertain=a.Length>1 || b.Length>1 || kind!="changed" && (old.Complete!=true || current.Complete!=true);
-            changes.Add(new {kind=uncertain?"ambiguous":kind,candidate=uncertain?kind:null,
-                before=a.FirstOrDefault()?.Id,after=b.FirstOrDefault()?.Id,left=a.Length,right=b.Length});
-        }
-        int count=Math.Min(q.Count??100,500);
-        return new {from=old.Id,to=current.Id,total=changes.Count,changes=changes.Skip(q.Offset).Take(count),
-            nextOffset=q.Offset<(long)changes.Count-count?(int?)(q.Offset+count):null};
-    }
+    internal static object Diff(AxTree old,AxTree current,ClientCommand q)=>SnapshotDiff.Compare(old,current,q);
 }
