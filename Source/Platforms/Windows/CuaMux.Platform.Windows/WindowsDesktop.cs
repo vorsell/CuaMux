@@ -3,11 +3,14 @@ using System.Text;
 using CuaMux.Contracts;
 using Microsoft.Win32.SafeHandles;
 
-namespace CuaMux.Transport;
+namespace CuaMux.Platform.Windows;
 
 // A desktop change is a local process event, never a command accepted from a client.
-public static class DesktopState
+public sealed class WindowsDesktop : IDesktopState
 {
+    public static WindowsDesktop Instance { get; } = new();
+    private WindowsDesktop() { }
+
     [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags,bool inherit,uint access);
     [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll")] private static extern nint GetThreadDesktop(uint id);
@@ -21,14 +24,14 @@ public static class DesktopState
     [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(SafeProcessHandle process,int access,out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token,int info,out int value,int size,out int count);
 
-    public static int ForegroundPid()
+    public int ForegroundPid()
     {
         var h=GetForegroundWindow();
         return h!=0 && GetWindowThreadProcessId(h,out int pid)!=0 ? pid : 0;
     }
 
     // Unknown cannot be used as evidence that an ordinary activation is safe.
-    public static Privilege ForegroundPrivilege()
+    public Privilege ForegroundPrivilege()
     {
         var h=GetForegroundWindow();
         if (h==0 || GetWindowThreadProcessId(h,out int pid)==0) return Privilege.Unknown;
@@ -60,7 +63,7 @@ public static class DesktopState
         finally { if(data!=0) WTSFreeMemory(data); }
     }
 
-    public static bool InputAccessible()
+    public bool InputAccessible()
     {
         // The default input desktop can reappear while the workstation is still locked.
         // Conversely an unlocked session may have switched to a secure desktop for UAC.

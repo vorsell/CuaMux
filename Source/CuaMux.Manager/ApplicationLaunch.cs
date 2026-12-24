@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using CuaMux.Platform;
 using System.Text.Json;
 using CuaMux.Contracts;
 using CuaMux.Transport;
@@ -7,7 +7,7 @@ namespace CuaMux.Manager;
 // Only a local operator can configure aliases. There is no command line, script or path on the wire.
 internal sealed record ApplicationLaunch(string File,string[]? Arguments=null)
 {
-    public static ApplicationLaunch Read(string root,string alias)
+    public static ApplicationLaunch Read(string root,string alias,IApplicationLauncher launcher)
     {
         var file=Path.Combine(root,"Config","Applications.local.json");
         if(!System.IO.File.Exists(file)) throw new ProtocolException("APPLICATION_NOT_CONFIGURED");
@@ -21,38 +21,30 @@ internal sealed record ApplicationLaunch(string File,string[]? Arguments=null)
             if(map==null || !map.TryGetValue(alias,out var app) || app==null)
                 throw new ProtocolException("APPLICATION_NOT_CONFIGURED");
             string path=app.File;
-            Protocol.Require(!string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
-                !path.StartsWith(@"\\") && !path.StartsWith("//") && Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase) &&
-                !path.Any(char.IsControl) && System.IO.File.Exists(path) &&
-                (app.Arguments==null || app.Arguments.Length<=32 && app.Arguments.All(a=>a!=null && !a.Any(char.IsControl))),
+            launcher.Validate(path);
+            Protocol.Require((app.Arguments==null || app.Arguments.Length<=32 && app.Arguments.All(a=>a!=null && !a.Any(char.IsControl))),
                 "INVALID_APPLICATION");
             return app with {File=Path.GetFullPath(path)};
         }
         catch(JsonException) {throw new ProtocolException("INVALID_APPLICATION");}
     }
-
-    internal Process Start()
-    {
-        var info=new ProcessStartInfo(File){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(File)!};
-        foreach(var arg in Arguments??[]) info.ArgumentList.Add(arg);
-        return Process.Start(info)??throw new ProtocolException("LAUNCH_FAILED");
-    }
 }
 
 public sealed partial class Coordinator
 {
+    private readonly IApplicationLauncher? applications;
     private bool launchingApplication;
     private void CheckLaunch(Caller c)
     {
         Require(c.Actor,Rights.Runtime);
-        Protocol.Require(!worker.Simulated && settingsStore!=null,"UNSUPPORTED");
+        Protocol.Require(!worker.Simulated && settingsStore!=null && applications!=null,"UNSUPPORTED");
         Protocol.Require(!closing && !queue.Locked && !queue.Stopped && !launchingApplication && !queue.Paused && !queue.Busy,"BUSY");
     }
 
     private async Task<Packet> LaunchAsync(Caller c,ClientCommand q,int epoch,string? generation,
         Deadline deadline,CancellationToken token)
     {
-        var app=ApplicationLaunch.Read(settingsStore!.Root,q.Target!);
+        var app=ApplicationLaunch.Read(settingsStore!.Root,q.Target!,applications!);
         lock(sync)
         {
             token.ThrowIfCancellationRequested();
@@ -65,7 +57,7 @@ public sealed partial class Coordinator
         {
             // Process creation may change focus. Keep normal work out until the PID has a window.
             // Process.Start runs outside sync so an emergency can still fence later dispatches.
-            using var process=app.Start();
+            using var process=applications!.Start(app.File,app.Arguments??[]);
             try
             {
                 var query=new ClientCommand(CommandKind.WaitWindow,ProcessId:process.Id,Title:q.Title,IntervalMs:q.IntervalMs);

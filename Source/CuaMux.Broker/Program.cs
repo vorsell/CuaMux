@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Diagnostics;
 using CuaMux.Broker;
 using CuaMux.Contracts;
@@ -15,7 +16,7 @@ try
     using var manager=Process.GetProcessById(pid);
     using var pair=await LocalPipes.ConnectToManagerAsync(pipe,manager,installation.Manager,lifetime.Token);
     var profile=(await pair.Signals!.ReceiveAsync<BrokerProfile>(lifetime.Token)).Verify(scope);
-    await using var executor=new WorkerProcess(instance,installation.Executor,profile.Library,true);
+    await using var executor=new WorkerProcess(instance,installation.Executor,profile.Library,WindowsDesktop.Instance,()=>new LocalPipes(),true);
     var relay=new BrokerRelay(executor);
     var features=new Capabilities(Support.Supported,Support.Supported,Support.Supported,Support.Supported,Support.Supported);
     var gate=new ExecutionGate(scope,features);

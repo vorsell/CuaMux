@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Source/Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
     <ProjectReference Include="../../Source/CuaMux.Manager/CuaMux.Manager.csproj" />
     <ProjectReference Include="../../Source/CuaMux.Client/CuaMux.Client.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../CuaMux.MockExecutor/CuaMux.MockExecutor.csproj" ReferenceOutputAssembly="false" />

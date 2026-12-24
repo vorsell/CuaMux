@@ -37,7 +37,7 @@ internal sealed partial class CounterWindow
             { UseShellExecute=false })!;
         try
         {
-            await using var session=new DriverSession(library);
+            await using var session=WindowsDriver.Open(library);
             IDriver driver=session;
             for(int i=0;i<100 && !File.Exists(file);i++) await Task.Delay(100);
             await Task.Delay(500);

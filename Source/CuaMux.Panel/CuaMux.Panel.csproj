@@ -7,6 +7,8 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../CuaMux.Panel.Core/CuaMux.Panel.Core.csproj" />
+    <ProjectReference Include="../Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
     <ProjectReference Include="../CuaMux.Transport/CuaMux.Transport.csproj" />
     <None Update="Languages/**/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets/Icons/*.ico" LogicalName="Icons.%(Filename)%(Extension)" />

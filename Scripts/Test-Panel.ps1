@@ -32,7 +32,7 @@ if ($Library) {
     $apps+='CuaMux.Executor','CuaMux.Broker'
     if (!(Test-Path -LiteralPath $Library -PathType Leaf)) { throw 'Driver missing' }
 } else { $apps+='CuaMux.MockExecutor' }
-Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1')) -Destination (Join-Path $test 'Scripts')
+Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1'),(Join-Path $PSScriptRoot 'Cu.Windows.ps1')) -Destination (Join-Path $test 'Scripts')
 foreach ($app in $apps) {
     $sub="Results/bin/$app/release"
     $dest=Join-Path $test $sub

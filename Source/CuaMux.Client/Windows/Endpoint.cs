@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -15,10 +16,8 @@ internal static class Endpoint
 {
     public static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
     public static readonly string Config = Path.Combine(Root, "Config", "Manager.local.json");
-    public static readonly string Mock = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../CuaMux.MockExecutor",
-        new DirectoryInfo(AppContext.BaseDirectory).Name, "CuaMux.MockExecutor.exe"));
-    public static readonly string Desktop = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../CuaMux.Executor",
-        new DirectoryInfo(AppContext.BaseDirectory).Name, "CuaMux.Executor.exe"));
+    public static readonly string Mock = WindowsProcesses.Image(HostImage.MockExecutor);
+    public static readonly string Desktop = WindowsProcesses.Image(HostImage.Executor);
     private static readonly int Session = Process.GetCurrentProcess().SessionId;
     private static readonly string Image = Path.Combine(AppContext.BaseDirectory, "CuaMux.Client.exe");
     internal static readonly string Name = MakeName();

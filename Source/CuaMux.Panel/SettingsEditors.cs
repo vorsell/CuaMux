@@ -147,7 +147,7 @@ internal sealed partial class MainWindow
         }
         if(field.Kind==SettingKind.Toggle)
         {
-            var toggle=new CheckBox{Name=id,AccessibleName=name,AutoSize=true,ForeColor=d.Ink,Font=d.ButtonFont,
+            var toggle=new PanelCheckBox{Name=id,AccessibleName=name,AutoSize=true,ForeColor=d.Ink,Font=d.ButtonFont,
                 Checked=value=="true",Text=Option(field,value),Margin=new(d.U(8),0,d.U(4),0)};
             toggle.CheckedChanged+=(_,_)=>{
                 string next=toggle.Checked?"true":"false";
@@ -178,7 +178,7 @@ internal sealed partial class MainWindow
             var checks=new List<CheckBox>();
             foreach(var item in choices)
             {
-                var box=new CheckBox {Name=id+"."+item,Text=T("ability."+item),Dock=DockStyle.Fill,Font=d.Normal,
+                var box=new PanelCheckBox {Name=id+"."+item,Text=T("ability."+item),Dock=DockStyle.Fill,Font=d.Normal,
                     ForeColor=d.Ink,Checked=value.Split(',').Contains(item)};
                 box.CheckedChanged+=(_,_)=>Edit(string.Join(",",choices.Where((_,i)=>checks[i].Checked)));
                 checks.Add(box);

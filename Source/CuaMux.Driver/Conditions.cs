@@ -51,11 +51,11 @@ public sealed partial class DesktopAdapter
                 var raw = await driver.InvokeAsync(call.Name,call.Args,token);
                 token.ThrowIfCancellationRequested();
                 var data = raw["structuredContent"] as JsonObject ?? throw new DriverError(Failure.InvalidReply);
-                if (data["window_id"]?.ToString()!=current.Key.Handle.ToString() ||
+                if (data["window_id"]?.ToString()!=current.Key.DriverId.ToString() ||
                     data["pid"]?.ToString()!=current.Key.Pid.ToString() ||
                     !Actions.SameView(initial.Info,windows.Check(initial.Info.Id).Info))
                     throw new DriverError(Failure.TargetChanged);
-                if (condition.Observe(Images.Read(raw,current.Info,capture).Data)) return;
+                if (condition.Observe(system.Render(CaptureSource.Decode(raw),current.Info,capture,current.Key.DriverId).Data)) return;
             }
             else
             {

@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 using CuaMux.Contracts;
 using Control=System.Windows.Forms.Control;
 
@@ -60,7 +61,7 @@ internal sealed partial class MainWindow
         dialog.CancelButton=cancel;
         return d.Bar(cancel,ok);
     }
-    private CheckBox Choice(string key,bool value=false)=>new(){Name=key,Text=T(key),AccessibleName=T(key),
+    private PanelCheckBox Choice(string key,bool value=false)=>new(){Name=key,Text=T(key),AccessibleName=T(key),
         AutoSize=true,Checked=value,ForeColor=d.Ink,Margin=new(0,d.U(5),d.U(12),d.U(4))};
     private void Review()
     {
@@ -94,9 +95,8 @@ internal sealed partial class MainWindow
         body.Controls.Add(Actions(dialog,out var ok));
         foreach(var c in choices)c.CheckedChanged+=(_,_)=>ok.Enabled=choices.Any(x=>x.Checked);
         if(dialog.ShowDialog(this)==DialogResult.OK && !ending)
-            Send(new(PanelAction.Approve,t.Id,t.Version,Seconds:(int)seconds.Value,
-                Operations:t.Operations>0?(int)count.Value:null,Abilities:t.Abilities.Length==0?null:
-                t.Abilities.Where((_,i)=>choices[i].Checked).ToArray()));
+            Send(PanelDecisions.Approve(t,(int)seconds.Value,(int)count.Value,
+                t.Abilities.Where((_,i)=>choices[i].Checked)));
         Presence();
     }
 

@@ -1,21 +1,15 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using CuaMux.Contracts;
+using CuaMux.Manager;
+using CuaMux.Platform;
+using CuaMux.Platform.Windows;
 using CuaMux.Transport;
 
-namespace CuaMux.Manager;
-
-public interface IBroker : IAsyncDisposable
-{
-    string? Generation { get; }
-    Task StartAsync(CancellationToken token);
-    Task<Reply> SendAsync(string generation,string window,Step step,Deadline budget,CancellationToken token);
-    Task HaltAsync(bool resume);
-    Task CloseAsync();
-}
+namespace CuaMux.Client;
 
 // UAC runs outside the coordinator lock. An abandoned launch loses its pipe, even if UAC is accepted late.
-public sealed class BrokerLink(string instance,BrokerStartup startup,StopListeners? listeners=null) : IBroker
+internal sealed class BrokerLink(string instance,BrokerStartup startup,StopListeners? listeners=null) : IBroker, IBrokerStopControl
 {
     private readonly SemaphoreSlim gate=new(1,1);
     private volatile ExecutorConnection? link;
@@ -26,8 +20,7 @@ public sealed class BrokerLink(string instance,BrokerStartup startup,StopListene
     private volatile TaskCompletionSource<StopSignal>? response;
     private volatile bool disconnecting;
     private Task<Process?>? prompt;
-    private static readonly string Image=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-        "../../CuaMux.Broker",new DirectoryInfo(AppContext.BaseDirectory).Name,"CuaMux.Broker.exe"));
+    private static readonly string Image=WindowsProcesses.Image(HostImage.Broker);
     public string? Generation=>link is {Disconnected.IsCompleted:false} live?live.Peer.Scope.Generation:null;
 
     public async Task StartAsync(CancellationToken token)
@@ -118,7 +111,7 @@ public sealed class BrokerLink(string instance,BrokerStartup startup,StopListene
         if(resume) await live.ResumeAsync(); else await live.StopAsync(newBoundary:true);
     }
 
-    internal async Task ChangeStopAsync(EmergencyStopSettings settings)
+    public async Task ChangeStopAsync(EmergencyStopSettings settings)
     {
         await gate.WaitAsync();
         try

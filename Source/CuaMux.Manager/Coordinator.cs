@@ -27,10 +27,12 @@ public sealed partial class Coordinator : IAsyncDisposable
 
     public Coordinator(IExecutor executor, Settings options, IAudit audit, TimeProvider? time = null,
         Action<Reminder>? notify = null, Func<Settings>? reloadSettings = null, IBroker? broker = null,
-        Action<ElevationNotice>? onElevation=null,StopListeners? stopListeners=null,SettingsStore? store=null)
+        Action<ElevationNotice>? onElevation=null,StopListeners? stopListeners=null,SettingsStore? store=null,
+        CuaMux.Platform.IApplicationLauncher? applications=null)
     {
         options.Validate();
         worker = executor;
+        this.applications=applications;
         this.broker=broker;
         elevationNotice=onElevation;
         clock = time ?? TimeProvider.System;

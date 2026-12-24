@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Diagnostics;
 using CuaMux.Contracts;
 using CuaMux.Transport;
@@ -15,16 +16,14 @@ try
     if(fields is not [var name,var parent,var instance,var generation,var mode] || mode!=(elevated?"elevated":"desktop") ||
         !int.TryParse(parent,out var pid)) return 2;
     var dll=await Console.In.ReadLineAsync(token) ?? "";
-    string parentName=elevated?"CuaMux.Broker":"CuaMux.Client";
-    var host=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../..",parentName,
-        new DirectoryInfo(AppContext.BaseDirectory).Name,parentName+".exe"));
+    var host=WindowsProcesses.Image(elevated?HostImage.Broker:HostImage.Client);
     using var process=Process.GetProcessById(pid);
     if(!string.Equals(process.MainModule?.FileName,host,StringComparison.OrdinalIgnoreCase) ||
         process.SessionId!=Process.GetCurrentProcess().SessionId) return 3;
     using var channels=await LocalPipes.ConnectAsync(name,pid,token);
-    await using var session=new DriverSession(dll);
-    using var adapter=new DesktopAdapter(session);
-    var features=new Capabilities(Support.Supported,Support.Supported,Support.Supported,Support.Unsupported,Support.Unsupported);
+    await using var session=WindowsDriver.Open(dll);
+    using var adapter=WindowsDriver.CreateAdapter(session,privilege);
+    var features=adapter.Capabilities;
     lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
     var running=ExecutorHost.RunAsync(channels,new(instance,generation),privilege,features,adapter.ExecuteAsync,token);
     if(await Task.WhenAny(running,process.WaitForExitAsync(token))!=running)

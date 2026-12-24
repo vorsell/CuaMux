@@ -1,32 +1,6 @@
 . (Join-Path $PSScriptRoot 'Cu.Output.ps1')
 
-# Explicit exports are create-only. Automatic records are scoped to this installation,
-# Windows login session and owner. Never send either credential through command arguments.
-function Read-CuaMuxIdentity([string]$Path) {
-    if (!$IsWindows) { throw 'WINDOWS_IDENTITY_REQUIRED' }
-    $file = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    try {
-        $item=Get-Item -LiteralPath $file -ErrorAction Stop
-        if ($item.Length -gt 2097152 -or $item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'INVALID_IDENTITY_FILE' }
-        $secret=ConvertTo-SecureString -String ([IO.File]::ReadAllText($file)) -ErrorAction Stop
-        $record=ConvertFrom-Json -InputObject ([Net.NetworkCredential]::new('',$secret).Password) -AsHashtable -ErrorAction Stop
-        if (!$record.credential -or !$record.instance -or !$record.owner -or !$record.context -or !$record.session) {
-            throw 'INVALID_IDENTITY_FILE'
-        }
-        return $record
-    } catch { throw 'INVALID_IDENTITY_FILE' }
-    finally { if ($secret) { $secret.Dispose() } }
-}
-
-function Write-CuaMuxIdentity([string]$Path,[hashtable]$Record) {
-    if (!$IsWindows) { throw 'WINDOWS_IDENTITY_REQUIRED' }
-    $file=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $secret=ConvertTo-SecureString -String (ConvertTo-Json $Record -Compress -Depth 6) -AsPlainText -Force
-    try { $bytes=[Text.Encoding]::ASCII.GetBytes((ConvertFrom-SecureString -SecureString $secret -ErrorAction Stop)) }
-    finally { $secret.Dispose() }
-    $out=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-    try { $out.Write($bytes,0,$bytes.Length) } finally { $out.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'Cu.Windows.ps1')
 
 # Convert only the PowerShell surface. "move" keeps its original window meaning on the wire.
 function ConvertTo-CuaMuxStep([object]$Step) {
@@ -43,11 +17,6 @@ function ConvertTo-CuaMuxStep([object]$Step) {
 $script:Identities = [Collections.Generic.Dictionary[string,securestring]]::new([StringComparer]::Ordinal)
 
 $script:ResumedFiles=@{}
-function Get-CuaMuxCachePath([string]$Owner) {
-    $login=[Diagnostics.Process]::GetCurrentProcess().SessionId
-    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$login/$Owner")))
-    return [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../Results/Identities/$hash.dpapi"))
-}
 function Update-CuaMuxCache([string]$Path,$Caller,$Envelope,$Action,[bool]$ClearAll) {
     $credential=if ($Envelope.credential) {$Envelope.credential} else {$Caller.credential}
     if (!$credential -or !$Envelope.instance -or $Envelope.resumeMode -ne 'automatic') {return}
@@ -154,7 +123,7 @@ function cu {
     if ($Reset) { [void]$script:Identities.Remove($Owner) }
     if (!$Identity -and !$Shared -and $script:Identities.ContainsKey($Owner)) { $Identity = $script:Identities[$Owner] }
     $cache=Get-CuaMuxCachePath $Owner
-    if (!$Identity -and !$Shared -and !$NoResume -and !$Reset -and $IsWindows -and
+    if (!$Identity -and !$Shared -and !$NoResume -and !$Reset -and $cache -and
         $Action -notin 'start','version','identity','status','doctor','gui','acquire','bind','reserve','windows','waitWindow' -and
         [IO.File]::Exists($cache)) {
         $auto=Read-CuaMuxIdentity $cache
@@ -183,7 +152,7 @@ function cu {
         if (!$ExportTo) { return $Identity.Copy() }
         $Action='info'
     }
-    $exe = Join-Path $PSScriptRoot '../Results/bin/CuaMux.Client/release/CuaMux.Client.exe'
+    $exe = Get-CuaMuxClientPath
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'BUILD_RELEASE_FIRST' }
     if ($Action -eq 'version') {return [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion}
     $caller = @{owner=$Owner;context=$Context}
@@ -307,7 +276,7 @@ function cu {
         $script:Identities[$Owner] = ConvertTo-SecureString -String $envelope.credential -AsPlainText -Force
     }
     if ($record -and $envelope.credential) {$script:ResumedFiles[$fileKey]=$script:Identities[$Owner]}
-    if (!$NoResume -and $IsWindows -and !$Shared -and ($resumeKind -or $Action -in 'acquire','rebind','bind','release')) {
+    if (!$NoResume -and $cache -and !$Shared -and ($resumeKind -or $Action -in 'acquire','rebind','bind','release')) {
         try {Update-CuaMuxCache $cache $caller $envelope $Action $All.IsPresent}
         catch { Write-Warning 'Automatic session record could not be updated. Keep this client open.' }
     }

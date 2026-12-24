@@ -4,11 +4,13 @@ using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using CuaMux.Contracts;
 
-namespace CuaMux.Transport;
+using CuaMux.Transport;
+
+namespace CuaMux.Platform.Windows;
 
 // Ordinary links use CurrentUserOnly at both ends. Only the elevated broker connects across levels.
 // The manager supplies the actual Process.Id, never an ID from an RPC.
-public sealed class LocalPipes : IDisposable
+public sealed class LocalPipes : IChildListener
 {
     private const PipeOptions Options = PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous;
     public string Name { get; } = "CuaMux-" + Protocol.NewId();

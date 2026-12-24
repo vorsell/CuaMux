@@ -265,6 +265,8 @@ internal sealed class CaptionText : Label
 
 internal sealed class CaptionKey : Button
 {
+    protected override ImeMode DefaultImeMode=>ImeMode.NoControl;
+
     private readonly Design d;
     private readonly string id;
     private bool hot,restore;

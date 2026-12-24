@@ -12,7 +12,7 @@
 4. 运行下方[启动检查](#verify)。预期 `online=True`、`simulated=False`、`executorReady=True`、`driverReady=True`。`cu wake` 会唤醒执行端，无需读取窗口内容或发送输入。执行端空闲回收后可以再次唤醒。`cu wake` 需要运行管理权，首次启动者在默认设置下自动获得。
 5. 用 `cu windows` 列出窗口，按 PID 和权限确认目标，再参考[窗口与控件操作](../Protocol/Examples/README.md#普通执行端)。需要面板时用 `cu gui show`。仅在确认该实例可以退出时运行 `cu stop`。
 
-[加载器](../Source/CuaMux.Driver/DriverSession.cs)固定校验 Windows x64、DLL 哈希、ABI 和必需工具。请使用 **0.76.8**。遇到 `DRIVER_MISSING` 检查文件和路径，`DRIVER_ARCH` 检查进程与 DLL 架构，`DRIVER_HASH` 检查包和版本。要切回模拟执行端，移除 `desktop.library` 或设为 `null` 后重启后台。加载失败不会自动切换到模拟端。
+[Windows 加载器](../Source/Platforms/Windows/CuaMux.Driver.Windows/WindowsDriver.cs)检查 x64 架构和 DLL 哈希，[Driver 会话](../Source/CuaMux.Driver/DriverSession.cs)核对导出符号、ABI 和必需工具。请使用 **0.76.8**。遇到 `DRIVER_MISSING` 检查文件和路径，`DRIVER_ARCH` 检查进程与 DLL 架构，`DRIVER_HASH` 检查包和版本。要切回模拟执行端，移除 `desktop.library` 或设为 `null` 后重启后台。加载失败不会自动切换到模拟端。
 
 ## English
 
@@ -24,7 +24,7 @@
 4. Run the [startup check](#verify) below. Expect `online=True`, `simulated=False`, `executorReady=True` and `driverReady=True`. The `cu wake` command starts the executor without reading window contents or sending input. Run it again after idle retirement. This command requires runtime management rights, assigned by default to the first client.
 5. Use `cu windows` to list targets. Check the PID and privilege before following the [desktop examples](../Protocol/Examples/README.md#windows-desktop-executor). Use `cu gui show` for the panel and `cu stop` only when you can safely stop this instance.
 
-The [loader](../Source/CuaMux.Driver/DriverSession.cs) checks the architecture, DLL hash, ABI and required tools. Use **0.76.8**. For `DRIVER_MISSING` check the local path, for `DRIVER_ARCH` check that the process and DLL are x64, and for `DRIVER_HASH` check the package and version. To return to simulation, remove `desktop.library` or set it to `null` and restart the Manager. A load failure never silently selects the mock.
+The [Windows loader](../Source/Platforms/Windows/CuaMux.Driver.Windows/WindowsDriver.cs) checks the x64 architecture and DLL hash. The [Driver session](../Source/CuaMux.Driver/DriverSession.cs) verifies the exports, ABI and required tools. Use **0.76.8**. For `DRIVER_MISSING` check the local path, for `DRIVER_ARCH` check that the process and DLL are x64, and for `DRIVER_HASH` check the package and version. To return to simulation, remove `desktop.library` or set it to `null` and restart the Manager. A load failure never silently selects the mock.
 
 ## PowerShell
 

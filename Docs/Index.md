@@ -1,4 +1,4 @@
-# CuaMux 0.5.1 · 使用指南 / Guides
+# CuaMux 0.5.2-dev · 使用指南 / Guides
 
 从源码运行请先看 [Windows Driver](Driver.md)。以下命令使用项目根目录下的 PowerShell 7 模块。首次连接请先确认执行端类型和目标窗口。
 

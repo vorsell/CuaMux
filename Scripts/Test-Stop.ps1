@@ -29,7 +29,7 @@ function Get-ApprovedGrant([string]$context,[string[]]$allowed) {
     Assert-Check ($granted.state -eq 'active' -and $granted.remainingOperations -eq 4) 'Not active'
     return $granted
 }
-Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1')) -Destination (Join-Path $test 'Scripts')
+Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1'),(Join-Path $PSScriptRoot 'Cu.Windows.ps1')) -Destination (Join-Path $test 'Scripts')
 foreach($name in 'CuaMux.Client','CuaMux.Executor','CuaMux.Broker'){
     $sub="Results/bin/$name/release"
     $dest=Join-Path $test $sub

@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Reflection;
 using System.Security.Cryptography;
 using CuaMux.Contracts;
@@ -8,10 +9,8 @@ namespace CuaMux.Broker;
 internal sealed class Installation : IDisposable
 {
     private readonly List<FileStream> held=[];
-    internal string Manager { get; }=Sibling("CuaMux.Client");
-    internal string Executor { get; }=Sibling("CuaMux.Executor");
-    private static string Sibling(string name)=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-        "../..",name,new DirectoryInfo(AppContext.BaseDirectory).Name,name+".exe"));
+    internal string Manager { get; }=WindowsProcesses.Image(HostImage.Client);
+    internal string Executor { get; }=WindowsProcesses.Image(HostImage.Executor);
 
     internal Installation()
     {
@@ -24,8 +23,11 @@ internal sealed class Installation : IDisposable
             {
                 var folder=Path.GetDirectoryName(image)!;
                 var stem=Path.GetFileNameWithoutExtension(image);
-                foreach(var required in new[]{stem+".exe",stem+".dll",stem+".deps.json",stem+".runtimeconfig.json",
-                    "CuaMux.Contracts.dll","CuaMux.Transport.dll",image==Manager?"CuaMux.Manager.dll":"CuaMux.Driver.dll"})
+                var requiredFiles=new[]{stem+".exe",stem+".dll",stem+".deps.json",stem+".runtimeconfig.json",
+                    "CuaMux.Contracts.dll","CuaMux.Transport.dll","CuaMux.Platform.dll","CuaMux.Platform.Windows.dll",
+                    image==Manager?"CuaMux.Manager.dll":"CuaMux.Driver.dll"};
+                if(image==Executor) requiredFiles=[..requiredFiles,"CuaMux.Driver.Windows.dll"];
+                foreach(var required in requiredFiles)
                 {
                     var input=File.Open(Path.Combine(folder,required),FileMode.Open,FileAccess.Read,FileShare.Read);
                     held.Add(input);

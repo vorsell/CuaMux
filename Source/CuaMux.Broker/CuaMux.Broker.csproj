@@ -5,6 +5,7 @@
     <Flavor>$([System.String]::Copy('$(Configuration)').ToLowerInvariant())</Flavor>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
     <ProjectReference Include="../CuaMux.Manager/CuaMux.Manager.csproj" />
     <ProjectReference Include="../CuaMux.Client/CuaMux.Client.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="../CuaMux.Executor/CuaMux.Executor.csproj" ReferenceOutputAssembly="false" Private="false" />

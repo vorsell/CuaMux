@@ -23,10 +23,12 @@ internal sealed class PermissionGroups
          BuiltIn("controller","observe","sessions","runtime","safety","resume"),BuiltIn("helper","observe","assist","inspect")],[],PermissionUpgrade.Version);
     public GroupDocument Current {get;private set;}
     private readonly string? path;
+    private readonly SettingsStore? storage;
     public PanelGroups View=>new(Current,Defaults(),Catalog);
 
     internal PermissionGroups(SettingsStore? store)
     {
+        storage=store;
         path=store==null?null:Path.Combine(store.Root,"Config","PermissionGroups.local.json");
         Current=Load();
     }
@@ -145,7 +147,7 @@ internal sealed class PermissionGroups
         }
         try
         {
-            SettingsStore.ReplaceWithRetry(()=>
+            storage!.ReplaceWithRetry(()=>
             {
                 Protocol.Require(JsonElement.DeepEquals(Wire.Value(Load()),Wire.Value(Current)),"GROUPS_CHANGED");
                 void Replace()

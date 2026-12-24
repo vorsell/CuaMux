@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $copy = Join-Path $root ('Results/ManagerTests/' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory((Join-Path $copy 'Scripts'))
-Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1')) -Destination (Join-Path $copy 'Scripts')
+Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1'),(Join-Path $PSScriptRoot 'Cu.Windows.ps1')) -Destination (Join-Path $copy 'Scripts')
 foreach ($program in 'CuaMux.Client','CuaMux.MockExecutor') {
     $path = "Results/bin/$program/release"
     $dest = Join-Path $copy $path
@@ -41,7 +41,7 @@ try {
     # No panel is installed in this copy, so a GUI or human decision cannot be triggered.
     $client = Join-Path $copy 'Results/bin/CuaMux.Client/release'
     $checks = Join-Path $root 'Results/bin/CuaMux.PanelTests/release'
-    foreach ($name in 'CuaMux.PanelTests.dll','CuaMux.PanelTests.runtimeconfig.json','CuaMux.PanelTests.deps.json','CuaMux.Panel.dll') {
+    foreach ($name in 'CuaMux.PanelTests.dll','CuaMux.PanelTests.runtimeconfig.json','CuaMux.PanelTests.deps.json','CuaMux.Panel.dll','CuaMux.Panel.Core.dll') {
         Copy-Item -LiteralPath (Join-Path $checks $name) -Destination $client
     }
     dotnet (Join-Path $client 'CuaMux.PanelTests.dll') --test-handoff
@@ -101,7 +101,9 @@ try {
     if ($receipt.lastCompleted -ne 1 -or $receipt.dispatch -ne 'sent') {throw 'Receipt missing'}
     if ((& $entry doctor -Owner a -Context primary).diagnostic.mode -ne 'simulation') {throw 'Mock diagnostics missing'}
     'PASS ambiguous command rejection, exact title wait and task history'
-    if (!(& $entry help).Contains('movePointer') -or (& $entry version) -notlike '0.5.1*') {throw 'Local help/version'}
+    $props=([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup
+    $expected=$props.VersionPrefix + $(if ($props.VersionSuffix) { '-' + $props.VersionSuffix })
+    if (!(& $entry help).Contains('movePointer') -or ((& $entry version) -split '\+')[0] -cne $expected) {throw 'Local help/version'}
     # Change only the simulated instance. A rejected or replayed action must never reach the worker.
     $beforeRules=[IO.File]::ReadAllText($testConfig)
     try {

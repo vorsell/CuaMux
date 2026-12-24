@@ -1,10 +1,10 @@
 using CuaMux.Contracts;
 
-namespace CuaMux.Panel;
+namespace CuaMux.Panel.Core;
 
 // The matrix is a projection of the draft. Each visible cell carries the exact
 // permission IDs it will edit, including while filtering or showing pending items.
-internal sealed record PermissionColumn(string Id,string Section,string Band,string Caption,
+public sealed record PermissionColumn(string Id,string Section,string Band,string Caption,
     string[] Keys,string? Category=null,bool Detail=false)
 {
     public string Title=>string.Join(" · ",new[]{Section,Band,Caption}.Where(x=>x.Length>0));
@@ -15,7 +15,7 @@ internal sealed record PermissionColumn(string Id,string Section,string Band,str
     }
 }
 
-internal static class PermissionMatrix
+public static class PermissionMatrix
 {
     private static readonly string[] Categories=["appearance","runtime","behavior","data","safety","identity"];
     private static readonly string[] Verbs=["read","apply","save"];

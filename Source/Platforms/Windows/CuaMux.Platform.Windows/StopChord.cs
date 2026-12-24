@@ -1,9 +1,6 @@
 using CuaMux.Contracts;
 
-namespace CuaMux.Manager;
-
-public sealed record EmergencyStopSettings(bool Enabled=false,string Hotkey="Ctrl+F10",bool Consume=true,
-    bool FollowElevation=true,bool RequireManualResume=true);
+namespace CuaMux.Platform.Windows;
 
 // State is bounded to the trigger and the left/right modifier bits. Never store a key stream.
 public sealed class StopChord(StopKey chord,bool consume,bool held=false)

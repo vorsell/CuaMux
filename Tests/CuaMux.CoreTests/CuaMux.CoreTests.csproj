@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Source/CuaMux.Driver/CuaMux.Driver.csproj" />
+    <ProjectReference Include="../../Source/CuaMux.Manager/CuaMux.Manager.csproj" />
+    <ProjectReference Include="../../Source/CuaMux.Panel.Core/CuaMux.Panel.Core.csproj" />
+  </ItemGroup>
+</Project>

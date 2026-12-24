@@ -1,3 +1,4 @@
+using CuaMux.Platform;
 using System.Text.Json.Nodes;
 using CuaMux.Contracts;
 using CuaMux.Driver;
@@ -47,7 +48,7 @@ internal static partial class Suite
         }
         var rect=new Bounds(-1900,40,1200,800);
         var win=new WindowInfo("w","fake",28,"test",Privilege.Standard,rect,144,"normal",false);
-        var target=new Target(new Identity(157,28,90,7,"demo",5),win);
+        var target=new Target(new Win32Identity(157,28,90,7,"demo",5),win);
         var region=new FrameInfo("frame",200,100,new(80,20,400,200),rect,144);
         var one=new AxNode("b","Button","Count","1",true,true,1,null,null,null);
         var tree=new AxTree("snap",[one],true);
@@ -59,8 +60,8 @@ internal static partial class Suite
         var click=new ClientStep(ActionKind.Click,Snapshot:"snap",Element:"b");
         Test("driver missing and invalid binary fail before load",()=>
         {
-            Reject(()=>new DriverSession(Path.Combine(AppContext.BaseDirectory,"Absent.dll")));
-            Reject(()=>new DriverSession(typeof(Suite).Assembly.Location));
+            Reject(()=>WindowsDriver.Open(Path.Combine(AppContext.BaseDirectory,"Absent.dll")));
+            Reject(()=>WindowsDriver.Open(typeof(Suite).Assembly.Location));
         });
         Test("scaled clicks select the source pixel center and normalized fractions use both endpoints",()=>
         {
@@ -120,18 +121,18 @@ internal static partial class Suite
             var raw=new JsonObject { ["content"]=new JsonArray(new JsonObject
                 { ["type"]="image", ["data"]=Convert.ToBase64String(s.ToArray()) }) };
             var op=new ClientStep(ActionKind.Capture,Region:[10,10,200,100],MaxDimension:100);
-            var result=Images.Read(raw,win,op);
+            var result=Images.Read(CaptureSource.Decode(raw),win,op);
             Check(result.Frame.Width==100 && result.Frame.Height==50 && result.Data[0]==137);
-            Reject(()=>Images.Read(raw,win,op with {Region=[300,0,101,40]}));
+            Reject(()=>Images.Read(CaptureSource.Decode(raw),win,op with {Region=[300,0,101,40]}));
             var exact=win with { Bounds=new(0,0,400,200) };
             raw["structuredContent"]=new JsonObject { ["screenshot_width"]=400, ["screenshot_height"]=200 };
-            var jpeg=Images.Read(raw,exact,op with {Format="jpeg"});
+            var jpeg=Images.Read(CaptureSource.Decode(raw),exact,op with {Format="jpeg"});
             Check(jpeg.Data[0]==255 && FrameGeometry.ToWindow(jpeg.Frame)==new FrameMapping(10,10,2,2));
             foreach(var bad in new[]{"{\"frame_scale\":0.8}","{\"screenshot_original_width\":500}",
                 "{\"screenshot_height\":199}","{\"screenshot_frame_valid\":false}"})
             {
                 raw["structuredContent"]=JsonNode.Parse(bad);
-                var unmapped=Images.Read(raw,exact,op);
+                var unmapped=Images.Read(CaptureSource.Decode(raw),exact,op);
                 Check(unmapped.Data.Length>0 && FrameGeometry.ToWindow(unmapped.Frame)==null);
                 Reject(()=>unmapped.Frame.Map(0,0));
             }
@@ -209,7 +210,7 @@ internal static partial class Suite
                 { ["type"]="image", ["data"]=Convert.ToBase64String(s.ToArray()) }) };
             var op=new ClientStep(ActionKind.Capture,Format:"jpeg",Quality:76,MaxDimension:50);
             op.Validate();
-            var jpeg=Images.Read(raw,win,op);
+            var jpeg=Images.Read(CaptureSource.Decode(raw),win,op);
             Check(jpeg.Data[0]==255 && jpeg.Data[1]==216 && jpeg.Frame.Width==50);
             Reject(()=>(op with {Format="png"}).Validate());
             Reject(()=>(op with {Quality=0}).Validate());
@@ -422,8 +423,8 @@ internal static partial class Suite
         {
             var op=new ClientStep(ActionKind.Move,X:-1900,Y:40);
             op.Validate();
-            Check(CuaMux.Driver.Windows.Changed(op,win) && !CuaMux.Driver.Windows.Changed(op,win with {Bounds=rect with {X=10}}));
-            Check(CuaMux.Driver.Windows.Changed(new(ActionKind.Close),null));
+            Check(Actions.Changed(op,win) && !Actions.Changed(op,win with {Bounds=rect with {X=10}}));
+            Check(Actions.Changed(new(ActionKind.Close),null));
             Reject(()=>new ClientStep(ActionKind.Resize,Width:200).Validate());
         });
         Console.WriteLine($"total={passed+failed} passed={passed} failed={failed}");

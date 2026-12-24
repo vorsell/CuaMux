@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Runtime.InteropServices;
 using CuaMux.Contracts;
 using CuaMux.Transport;
@@ -19,12 +20,12 @@ internal static partial class Suite
                     Marshal.WriteInt32(info,8,42);
                     Marshal.WriteInt32(info,12,state);
                     Marshal.WriteInt32(info,16,flags);
-                    return DesktopState.ActiveUnlockedSession(info,bytes);
+                    return WindowsDesktop.ActiveUnlockedSession(info,bytes);
                 }
                 Check(Accessible(0,1));
                 Check(!Accessible(0,0) && !Accessible(0,-1) && !Accessible(4,1));
                 Check(!Accessible(0,1,level:2) && !Accessible(0,1,bytes:19));
-                Check(!DesktopState.ActiveUnlockedSession(0,232));
+                Check(!WindowsDesktop.ActiveUnlockedSession(0,232));
             }
             finally { Marshal.FreeHGlobal(info); }
             return Task.CompletedTask;

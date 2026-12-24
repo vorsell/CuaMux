@@ -88,9 +88,18 @@ internal sealed class Surface : System.Windows.Forms.Panel
     protected override void OnLeave(EventArgs e) {base.OnLeave(e);Invalidate();}
 }
 
+// ButtonBase disables the IME on focus. Setting ImeMode on an instance still
+// leaves that default in effect when WinForms checks whether IME is supported.
+internal sealed class PanelCheckBox : CheckBox
+{
+    protected override ImeMode DefaultImeMode=>ImeMode.NoControl;
+}
+
 // Keep Button's keyboard, dialog, UI Automation and high-contrast behavior.
 internal sealed class PanelButton : Button
 {
+    protected override ImeMode DefaultImeMode=>ImeMode.NoControl;
+
     private readonly Design d;
     private bool hot,held;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]

@@ -53,23 +53,23 @@ internal static partial class Suite
         });
         Test("replace retries only transient Windows errors, with revalidation and a hard limit",()=>
         {
-            if(!OperatingSystem.IsWindows()) return System.Threading.Tasks.Task.CompletedTask;
+            var store=new SettingsStore(AppContext.BaseDirectory,"mock",CuaMux.Platform.Windows.WindowsProcesses.IsTransientReplace);
             int calls=0;
             IOException Busy()=>new("synthetic",unchecked((int)0x80070497));
-            SettingsStore.ReplaceWithRetry(()=>{ if(++calls==1) throw Busy(); });
+            store.ReplaceWithRetry(()=>{ if(++calls==1) throw Busy(); });
             Check(calls==2);
             calls=0;
-            Throws<ProtocolException>(()=>SettingsStore.ReplaceWithRetry(()=>
+            Throws<ProtocolException>(()=>store.ReplaceWithRetry(()=>
             {
                 if(++calls==1) throw Busy();
                 throw new ProtocolException("CONFIG_CHANGED");
             }),"CONFIG_CHANGED");
             Check(calls==2);
             calls=0;
-            Throws<IOException>(()=>SettingsStore.ReplaceWithRetry(()=>{calls++;throw Busy();}));
+            Throws<IOException>(()=>store.ReplaceWithRetry(()=>{calls++;throw Busy();}));
             Check(calls==4);
             calls=0;
-            Throws<IOException>(()=>SettingsStore.ReplaceWithRetry(()=>{calls++;throw new IOException("other");}));
+            Throws<IOException>(()=>store.ReplaceWithRetry(()=>{calls++;throw new IOException("other");}));
             Check(calls==1);
             return System.Threading.Tasks.Task.CompletedTask;
         });

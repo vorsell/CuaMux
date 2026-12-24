@@ -7,8 +7,20 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CuaMux.Driver;
 
-internal sealed record Identity(nint Handle, int Pid, uint Thread, long Started, string Class, long Revision);
-internal sealed record Target(Identity Key, WindowInfo Info);
+internal sealed record Win32Identity(long Id, int Process, uint Thread, long Started, string Class, long Revision)
+    : Identity(Id,Process)
+{
+    public override string? Match { get; } = Fingerprint(Id, Process, Thread, Started, Class);
+
+    // Revisions are local to each executor. The two processes compare the independently
+    // observed process incarnation, thread and window class, never an unverified title.
+    private static string? Fingerprint(long id,int pid,uint thread,long started,string name)
+    {
+        if(started==0) return null;
+        var bytes=Encoding.UTF8.GetBytes(FormattableString.Invariant($"{id}/{pid}/{thread}/{started}/{name}"));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+}
 
 internal static class Windows
 {
@@ -91,7 +103,7 @@ internal static class Windows
         }
         var bounds=new Bounds(rect.Left,rect.Top,rect.Right-rect.Left,rect.Bottom-rect.Top);
         var state=IsIconic(hwnd)?"minimized":IsZoomed(hwnd)?"maximized":"normal";
-        var key=new Identity(hwnd,pid,thread,started,cls.ToString(),revision);
+        var key=new Win32Identity(hwnd,pid,thread,started,cls.ToString(),revision);
         var origin=Point.Empty;
         Bounds? client=state!="minimized" && GetClientRect(hwnd,out var area) && ClientToScreen(hwnd,ref origin)
             ? new(origin.X-rect.Left,origin.Y-rect.Top,area.Right,area.Bottom) : null;
@@ -100,8 +112,6 @@ internal static class Windows
             GetForegroundWindow()==hwnd,PointerInside(hwnd),client,onScreen));
     }
 
-    internal static bool WindowCommand(ActionKind kind) => kind is ActionKind.Activate or ActionKind.Minimize or
-        ActionKind.Restore or ActionKind.Maximize or ActionKind.Move or ActionKind.Resize or ActionKind.Close;
     internal static bool Post(nint h,ClientStep step) => step.Action switch
     {
         ActionKind.Activate => SetForegroundWindow(h),
@@ -111,17 +121,6 @@ internal static class Windows
         ActionKind.Move => SetWindowPos(h,0,(int)step.X!.Value,(int)step.Y!.Value,0,0,0x4015),
         ActionKind.Resize => SetWindowPos(h,0,0,0,step.Width!.Value,step.Height!.Value,0x4016),
         ActionKind.Close => PostMessage(h,0x10,0,0),
-        _ => false
-    };
-    internal static bool Changed(ClientStep step,WindowInfo? actual) => step.Action switch
-    {
-        ActionKind.Activate => actual?.Focused == true,
-        ActionKind.Minimize => actual?.State == "minimized",
-        ActionKind.Maximize => actual?.State == "maximized",
-        ActionKind.Restore => actual?.State == "normal",
-        ActionKind.Move => actual?.Bounds.X == step.X && actual?.Bounds.Y == step.Y,
-        ActionKind.Resize => actual?.Bounds.Width == step.Width && actual?.Bounds.Height == step.Height,
-        ActionKind.Close => actual == null,
         _ => false
     };
 }

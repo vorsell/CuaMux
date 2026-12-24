@@ -1,5 +1,9 @@
 <Solution>
   <Folder Name="/Source/">
+    <Project Path="Source/Platforms/Windows/CuaMux.Driver.Windows/CuaMux.Driver.Windows.csproj" />
+    <Project Path="Source/CuaMux.Panel.Core/CuaMux.Panel.Core.csproj" />
+    <Project Path="Source/CuaMux.Platform/CuaMux.Platform.csproj" />
+    <Project Path="Source/Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
     <Project Path="Source/CuaMux.Broker/CuaMux.Broker.csproj" />
     <Project Path="Source/CuaMux.Executor/CuaMux.Executor.csproj" />
     <Project Path="Source/CuaMux.Driver/CuaMux.Driver.csproj" />
@@ -10,6 +14,7 @@
     <Project Path="Source/CuaMux.Panel/CuaMux.Panel.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Tests/CuaMux.CoreTests/CuaMux.CoreTests.csproj" />
     <Project Path="Tests/CuaMux.ExecutorTests/CuaMux.ExecutorTests.csproj" />
     <Project Path="Tests/CuaMux.MockExecutor/CuaMux.MockExecutor.csproj" />
     <Project Path="Tests/CuaMux.ManagerTests/CuaMux.ManagerTests.csproj" />

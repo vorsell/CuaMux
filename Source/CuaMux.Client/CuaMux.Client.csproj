@@ -4,6 +4,7 @@
     <ApplicationIcon>../CuaMux.Panel/Assets/Icons/Idle.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
     <ProjectReference Include="../CuaMux.Manager/CuaMux.Manager.csproj" />
     <EmbeddedResource Include="Assets/Audio/*.wav" LogicalName="Audio.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="CuaMux.PanelTests" />

@@ -1,8 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Reflection.PortableExecutable;
 using CuaMux.Contracts;
 
 namespace CuaMux.Driver;
@@ -20,24 +18,15 @@ internal interface IDriver
 
 public sealed class DriverSession : IDriver, IAsyncDisposable
 {
-    private const string Hash = "8B00D7E43D37886DBA165BE7B16AC3D6038F3E7E3B29020340C61372D0C83AF7";
     private readonly HashSet<string> tools;
     private nint handle;
     private static readonly string[] Exports = ["abi_version", "abi_is_compatible", "buffer_free",
         "create", "list_tools_json", "invoke", "shutdown", "operation_cancel", "operation_release", "destroy"];
 
     // Only one pinned library per executor process. Never search PATH or a working directory.
-    public DriverSession(string file)
+    internal DriverSession(string file, Func<string,nint> loadVerified)
     {
-        Protocol.Require(Path.IsPathFullyQualified(file) && !file.StartsWith(@"\\") && File.Exists(file), "DRIVER_MISSING");
-        using var source = File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
-        using (var pe = new PEReader(source, PEStreamOptions.LeaveOpen))
-            Protocol.Require(pe.PEHeaders.CoffHeader.Machine == Machine.Amd64 && RuntimeInformation.ProcessArchitecture == Architecture.X64,
-                "DRIVER_ARCH");
-        source.Position = 0;
-        Protocol.Require(Convert.ToHexString(SHA256.HashData(source)) == Hash, "DRIVER_HASH");
-        nint lib = NativeLibrary.Load(Path.GetFullPath(file), typeof(Native).Assembly,
-            DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
+        nint lib=loadVerified(file);
         foreach (var name in Exports)
             Protocol.Require(NativeLibrary.TryGetExport(lib, "cua_driver_" + name + "_v1", out _), "DRIVER_SYMBOL");
         NativeLibrary.SetDllImportResolver(typeof(Native).Assembly,(name,_,_)=>name=="cua_driver_sdk"?lib:0);

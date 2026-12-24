@@ -1,7 +1,7 @@
 using CuaMux.Contracts;
-using CuaMux.Panel;
+using CuaMux.Panel.Core;
 
-namespace CuaMux.PanelTests;
+namespace CuaMux.CoreTests;
 
 // No WinForms handles, input or live connection.
 internal static class PermissionMatrixCases

@@ -1,3 +1,4 @@
+using CuaMux.Platform.Windows;
 using System.Diagnostics;
 using CuaMux.Contracts;
 using CuaMux.Manager;
@@ -9,8 +10,7 @@ namespace CuaMux.Client;
 // child PID. The manager keeps the process handle until the previous instance exits.
 internal sealed class PanelHost(Coordinator state,string instance)
 {
-    private static readonly string Image=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-        "../../CuaMux.Panel",new DirectoryInfo(AppContext.BaseDirectory).Name,"CuaMux.Panel.exe"));
+    private static readonly string Image=WindowsProcesses.Image(HostImage.Panel);
 
     public async Task RunAsync(CancellationToken token)
     {

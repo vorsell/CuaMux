@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 using CuaMux.Contracts;
 using Control=System.Windows.Forms.Control;
 using EditGroups=CuaMux.Contracts.GroupEdits;

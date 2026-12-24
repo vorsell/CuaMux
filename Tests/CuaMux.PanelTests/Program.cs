@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 using System.Buffers.Binary;
 using CuaMux.Client;
 using CuaMux.Contracts;
@@ -85,7 +86,7 @@ internal static class Program
         foreach(var (cue,samples) in new[]{(SoundCue.Notification,33516),(SoundCue.EmergencyStop,14112),
             (SoundCue.Resume,35280),(SoundCue.Warning,27783)})
         {
-            byte[] b=WindowsSounds.Clip(cue);
+            byte[] b=SoundQueue.Clip(cue);
             int Value(int offset)=>BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(offset));
             Check(b.Length==44+samples*2 && Value(4)==b.Length-8 && Value(40)==samples*2 &&
                 b.AsSpan(0,4).SequenceEqual("RIFF"u8) && b.AsSpan(8,8).SequenceEqual("WAVEfmt "u8) &&
@@ -100,7 +101,7 @@ internal static class Program
     private static async Task Playback()
     {
         var clips=new List<SoundCue>();
-        await using(var player=new WindowsSounds(()=>false,cue=>
+        await using(var player=new SoundQueue(()=>false,cue=>
         {
             if(cue==SoundCue.Warning) throw new IOException("synthetic failure");
             clips.Add(cue);
@@ -112,15 +113,15 @@ internal static class Program
             player.Post(SoundCue.Resume,false);
         }
         Check(clips.SequenceEqual([SoundCue.EmergencyStop,SoundCue.Resume]),"quiet or failure handling");
-        await using(var normal=new WindowsSounds(()=>true,clips.Add))
+        await using(var normal=new SoundQueue(()=>true,clips.Add))
             normal.Post(SoundCue.Notification,true);
         Check(clips.Count==3 && clips.Last()==SoundCue.Notification,"accepted notification");
         var events=new List<(SoundCue,bool)>();
-        await using(var sample=new WindowsSounds(()=>false,(cue,preview)=>events.Add((cue,preview))))
+        await using(var sample=new SoundQueue(()=>false,(cue,preview)=>events.Add((cue,preview))))
             sample.Preview(SoundCue.Notification);
         Check(events.SequenceEqual([(SoundCue.Notification,true)]),"explicit preview is independent of quiet reminders");
         events.Clear();
-        await using(var sample=new WindowsSounds(()=>true,(cue,preview)=>events.Add((cue,preview))))
+        await using(var sample=new SoundQueue(()=>true,(cue,preview)=>events.Add((cue,preview))))
         {
             sample.Post(SoundCue.EmergencyStop,false);
             sample.Preview(SoundCue.Resume);
@@ -181,7 +182,7 @@ internal static class Program
 
     private static void Localization()
     {
-        var catalog=LanguageCatalog.Load(Path.Combine(AppContext.BaseDirectory,"Languages"));
+        var catalog=LanguageFiles.Load(Path.Combine(AppContext.BaseDirectory,"Languages"));
         Check(catalog.Issues.Count==0,string.Join(Environment.NewLine,catalog.Issues));
         var keys=Labels.ResourceKeys("en").ToHashSet();
         Check(catalog.Codes.Contains("zh") && catalog.Codes.Contains("en") &&
@@ -223,18 +224,22 @@ internal static class Program
     [STAThread]
     public static async Task Main(string[] args)
     {
+        if(args is ["--ime"] or ["--ime-auto"])
+        {
+            Environment.ExitCode=Ime.ProbeWindow.Run(args[0]=="--ime-auto");
+            return;
+        }
         if(args is ["--test-actor-grid"]) {ActorGrid.Run();return;}
         if(args is ["--test-rule-cell"]) {RuleCellCases.Run();return;}
         if(args is ["--test-handoff"]) {TestHandoff();return;}
         Localization(); Console.WriteLine("PASS field coverage, action translations and conflicting tab drafts");
         LanguageCases.Run(); Console.WriteLine("PASS language discovery, keyboard labels, validation and three-level fallback");
-        PermissionMatrixCases.Run(); Console.WriteLine("PASS permission columns, search, scoped moves, sticky labels and sidebar drafts");
         Draft(); Console.WriteLine("PASS staged and saved settings, group reset and shortcut samples");
         Schedule(); Console.WriteLine("PASS scheduled shutdown accepts whole seconds within the panel contract");
         Indicators(); Console.WriteLine("PASS tray status, badge priority, localized details and silent banner");
         Images(); Console.WriteLine("PASS 20 distinct tray icons, 222 sizes decoded without a window");
         Audio(); Console.WriteLine("PASS four embedded PCM cues, durations, peaks and format");
         await Playback(); Console.WriteLine("PASS simulated playback, quiet policy and failure isolation");
-        Console.WriteLine("9/9 panel checks passed");
+        Console.WriteLine("8/8 panel checks passed");
     }
 }

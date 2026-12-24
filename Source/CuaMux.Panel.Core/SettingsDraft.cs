@@ -1,11 +1,11 @@
 using CuaMux.Contracts;
 using System.Globalization;
 
-namespace CuaMux.Panel;
+namespace CuaMux.Panel.Core;
 
 // A save and an apply are independent. Keep the draft across page, DPI, language
 // and theme changes, but never turn unrelated runtime differences into edits.
-internal sealed class SettingsDraft
+public sealed class SettingsDraft
 {
     private readonly Dictionary<string,string> edits=[];
     private readonly HashSet<string> conflicts=[];

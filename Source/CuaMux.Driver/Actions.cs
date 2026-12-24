@@ -1,3 +1,4 @@
+using CuaMux.Platform;
 using CuaMux.Contracts;
 
 namespace CuaMux.Driver;
@@ -6,6 +7,20 @@ internal sealed record ToolCall(string Name,Dictionary<string,object> Args);
 
 internal static class Actions
 {
+    internal static bool WindowCommand(ActionKind kind) => kind is ActionKind.Activate or ActionKind.Minimize or
+        ActionKind.Restore or ActionKind.Maximize or ActionKind.Move or ActionKind.Resize or ActionKind.Close;
+    internal static bool Changed(ClientStep step,WindowInfo? actual) => step.Action switch
+    {
+        ActionKind.Activate => actual?.Focused == true,
+        ActionKind.Minimize => actual?.State == "minimized",
+        ActionKind.Maximize => actual?.State == "maximized",
+        ActionKind.Restore => actual?.State == "normal",
+        ActionKind.Move => actual?.Bounds.X == step.X && actual?.Bounds.Y == step.Y,
+        ActionKind.Resize => actual?.Bounds.Width == step.Width && actual?.Bounds.Height == step.Height,
+        ActionKind.Close => actual == null,
+        _ => false
+    };
+
     internal static bool SameView(WindowInfo a,WindowInfo b) =>
         a.Id==b.Id && a.Bounds==b.Bounds && a.Dpi==b.Dpi && a.State==b.State && a.Client==b.Client;
 
@@ -15,12 +30,12 @@ internal static class Actions
             throw new DriverError(Failure.StaleReference);
         return FrameGeometry.Resolve(info.Bounds,info.Client,frame,(end?op.ToX:op.X)!.Value,(end?op.ToY:op.Y)!.Value,op.Space);
     }
-    internal static ToolCall Map(Target target,ClientStep op,NativeTree? tree,FrameInfo? frame)
+    internal static ToolCall Map(Target target,ClientStep op,NativeTree? tree,FrameInfo? frame,Bounds? inputArea=null)
     {
         var info=target.Info;
         var args=new Dictionary<string,object>
         {
-            ["pid"]=info.Pid, ["window_id"]=(long)target.Key.Handle
+            ["pid"]=info.Pid, ["window_id"]=target.Key.DriverId
         };
         if (op.Action is ActionKind.Capture or ActionKind.Tree or ActionKind.Probe)
         {
@@ -43,8 +58,7 @@ internal static class Actions
         }
         if(op.Coordinate)
         {
-            var area=frame?.ImageBounds??(frame==null && OperatingSystem.IsWindows() ?
-                CaptureBounds.InputArea(target.Key.Handle,info.Bounds) : null);
+            var area=frame==null ? inputArea : frame.ImageBounds;
             (int X,int Y) Pixel(bool end)
             {
                 var p=Point(info,op,frame,end);

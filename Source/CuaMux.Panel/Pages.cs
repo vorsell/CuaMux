@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 using CuaMux.Contracts;
 using System.Globalization;
 using Control=System.Windows.Forms.Control;
@@ -10,7 +11,7 @@ internal sealed partial class MainWindow
     private Grid sessions=null!,tickets=null!,actors=null!;
     private Label sessionSummary=null!,requestSummary=null!,actorSummary=null!;
     private Label health=null!,schedule=null!,scheduleHint=null!;
-    private CheckBox include=null!;
+    private PanelCheckBox include=null!;
     private TextBox seconds=null!;
     private readonly Dictionary<string,Label> metrics=[];
     private PanelSession? Session=>latest!.View.Sessions.FirstOrDefault(x=>x.Id==sessions.Key);
@@ -88,7 +89,7 @@ internal sealed partial class MainWindow
         tickets.SelectionChanged+=(_,_)=>Selection();
         review.Controls.Add(tickets);
         var actions=d.Bar(B("approve",Review,accent:true),
-            B("deny",()=>{if(Ticket is {} t) Send(new(PanelAction.Deny,t.Id,t.Version));}),
+            B("deny",()=>{if(Ticket is {} t) Send(PanelDecisions.Deny(t));}),
             B("revoke",()=>{if(Ticket is {} t && Confirm("revoke")) Send(new(PanelAction.Revoke,t.Id,t.Version));}));
         actions.Padding=new(0,d.U(4),0,0);
         review.Controls.Add(actions);

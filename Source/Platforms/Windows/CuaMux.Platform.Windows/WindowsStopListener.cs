@@ -1,15 +1,7 @@
 using System.Runtime.InteropServices;
-using CuaMux.Transport;
 using CuaMux.Contracts;
 
-namespace CuaMux.Manager;
-
-
-public interface IStopListener : IDisposable
-{
-    bool Ready { get; }
-    string? Error { get; }
-}
+namespace CuaMux.Platform.Windows;
 
 // The thread owns both the message queue and the hook. No driver, RPC, logging or coordinator
 // locks on this thread. Only a matched stop (time + foreground PID) leaves the callback.
@@ -36,6 +28,9 @@ public sealed class WindowsStopListener : IStopListener
 
     // Keep the old hook active while a shortcut is held. Only inspect the two
     // configured triggers and their modifiers. Never buffer input or synthesize releases.
+    public Task<bool> WaitForReleaseAsync(EmergencyStopSettings previous, EmergencyStopSettings next)
+        => ReleasedAsync(previous,next);
+
     public static async Task<bool> ReleasedAsync(EmergencyStopSettings? before,EmergencyStopSettings? after)
     {
         static bool Held(EmergencyStopSettings? options)
@@ -81,7 +76,7 @@ public sealed class WindowsStopListener : IStopListener
                     bool consume=chord.Handle(Marshal.ReadInt32(data),Marshal.ReadInt32(data,8),out bool fire);
                     if(fire)
                     {
-                        var press=new StopPress(Environment.TickCount64,DesktopState.ForegroundPid());
+                        var press=new StopPress(Environment.TickCount64,WindowsDesktop.Instance.ForegroundPid());
                         ThreadPool.UnsafeQueueUserWorkItem(notify,press,false);
                     }
                     if(consume) return 1;

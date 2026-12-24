@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Library,
-    [ValidateSet('Editor','Controls','Pointer','Mouse','MouseFront','Window','Foreground','Stop','StopReads','StopClicks','StopKeys','Coordinates','Thumbnails','InterruptionCheck','Lock','Sleep','ExecutorLoss','BrokerLoss','Boundary','Migration')][string]$Mode='Editor',
+    [ValidateSet('Editor','Launch','Controls','Pointer','Mouse','MouseFront','Window','Foreground','Stop','StopReads','StopClicks','StopKeys','Coordinates','Thumbnails','InterruptionCheck','Lock','Sleep','ExecutorLoss','BrokerLoss','Boundary','Migration')][string]$Mode='Editor',
     [switch]$PassThrough,
     [string]$CodePath,
     [int]$BoundaryPid
@@ -16,7 +16,7 @@ foreach ($dir in 'Scripts','Config') { [void][IO.Directory]::CreateDirectory((Jo
 $report=Join-Path $test 'Report.txt'
 function Record-Check([string]$message) { Add-Content -LiteralPath $report -Value $message; Write-Output $message }
 function Assert-Check([bool]$condition,[string]$name) { if (!$condition) { throw $name } }
-Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1')) -Destination (Join-Path $test 'Scripts')
+Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1'),(Join-Path $PSScriptRoot 'Cu.Windows.ps1')) -Destination (Join-Path $test 'Scripts')
 $components='CuaMux.Client','CuaMux.Executor','CuaMux.ExecutorTests'
 if($Mode -eq 'BrokerLoss'){ $components+='CuaMux.Broker' }
 foreach($name in $components){
@@ -112,7 +112,28 @@ try {
         Assert-Check ($verified -gt 0) 'No eligible VS Code window'
     } else {
         $exe=Join-Path $bin 'CuaMux.ExecutorTests/release/CuaMux.ExecutorTests.exe'
-        if($Mode -in 'Foreground','MouseFront'){
+        if($Mode -eq 'Launch'){
+            # Fixed aliases in the disposable copy. Never launch a caller-supplied command line.
+            $map=@{fixture=@{file=$exe;arguments=@('--fixture',$tag)}
+                   invalid=@{file=(Join-Path $test 'Config/Manager.local.json')}}
+            [IO.File]::WriteAllText((Join-Path $test 'Config/Applications.local.json'),($map|ConvertTo-Json -Depth 4))
+            $null=& $cu wake
+            foreach($case in @(@('missing','APPLICATION_NOT_CONFIGURED'),@('invalid','INVALID_APPLICATION'))){
+                try { $null=& $cu launch $case[0] -ConfirmAction; throw 'Unexpected launch' }
+                catch { if($_.Exception.Message -ne $case[1]){throw} }
+            }
+            Record-Check 'PASS unknown alias and non-executable rejected'
+            try {
+                $launched=& $cu launch fixture -ConfirmAction -Title "CuaMux-Check-$tag" -TimeoutMs 15000
+                $fixture=Get-Process -Id $launched.details.pid -ErrorAction Stop
+            } catch {
+                if($_.Exception.Data['detail'].started){
+                    $fixture=Get-Process -Id $_.Exception.Data['detail'].pid -ErrorAction SilentlyContinue
+                }
+                throw
+            }
+            Assert-Check ($fixture.MainModule.FileName -eq $exe -and !$fixture.HasExited) 'Unexpected launch path'
+        } elseif($Mode -in 'Foreground','MouseFront'){
             $fixture=Start-Process -FilePath $exe -ArgumentList @('--foreground',$tag) -WorkingDirectory (Split-Path $exe) -WindowStyle Normal -PassThru
         } else {
             $flag=switch($Mode) {
@@ -128,6 +149,10 @@ try {
         $binding=& $cu acquire "CuaMux-Check-$tag" -ProcessId $fixture.Id -ProbeMode off
         Assert-Check ($binding.details.pid -eq $fixture.Id -and $binding.details.privilege -eq 'standard') 'Wrong target'
         $start=Read-Counts
+        if($Mode -eq 'Launch'){
+            Assert-Check ($binding.target -eq $launched.id -and $start.clicks -eq 0) 'Launched window identity changed'
+            Record-Check 'PASS launch alias, standard privilege, process path, PID, title and stable binding'
+        }
         if($Mode -eq 'BrokerLoss'){
             & (Join-Path $PSScriptRoot 'Test-BrokerLoss.ps1') -TestId $tag
             $null=& $cu release

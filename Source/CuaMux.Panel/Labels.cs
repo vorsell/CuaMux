@@ -1,8 +1,9 @@
+using CuaMux.Panel.Core;
 namespace CuaMux.Panel;
 
 internal static class Labels
 {
-    private static readonly LanguageCatalog catalog=LanguageCatalog.Load(Path.Combine(AppContext.BaseDirectory,"Languages"));
+    private static readonly LanguageCatalog catalog=LanguageFiles.Load(Path.Combine(AppContext.BaseDirectory,"Languages"));
     internal static IEnumerable<string> ResourceKeys(string code)=>catalog.Keys(code);
     internal static string Language="zh";
     internal static string Text(string key)=>catalog.Text(Language,key);

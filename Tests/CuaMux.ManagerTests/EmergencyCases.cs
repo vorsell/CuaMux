@@ -1,3 +1,5 @@
+using CuaMux.Platform;
+using CuaMux.Platform.Windows;
 using CuaMux.Contracts;
 using CuaMux.Manager;
 using static CuaMux.Contracts.CommandKind;
@@ -9,6 +11,9 @@ internal static partial class Suite
 {
     private sealed class TestListener(Action<StopPress> notify,string? failure=null) : IStopListener
     {
+        public Task<bool> WaitForReleaseAsync(EmergencyStopSettings previous, EmergencyStopSettings next) =>
+            System.Threading.Tasks.Task.FromResult(!Held);
+        public bool Held {get;set;}
         public bool Ready {get;private set;}=failure==null;
         public string? Error=>failure;
         public void Fire() { if(Ready) notify(new(100,42)); }
@@ -101,6 +106,22 @@ internal static partial class Suite
             fixedLocal.Start();
             Check(fixedLocal.Handoff(current).Settings==null && local.Ready);
             return Async.CompletedTask;
+        });
+
+        Test("a held physical key vetoes rebinding before the active listener is removed",async()=>
+        {
+            var original=new EmergencyStopSettings(true);
+            var next=original with {Hotkey="F8"};
+            TestListener? local=null;
+            using var l=new StopListeners(original,(_,f)=>local=new(f));
+            l.Start();
+            var first=local!;
+            first.Held=true;
+            await Reject<ProtocolException>(()=>l.ChangeAsync(next),"HOTKEY_HELD");
+            Check(first==local && first.Ready && l.Current==original);
+            first.Held=false;
+            await l.ChangeAsync(next);
+            Check(first!=local && !first.Ready && local!.Ready && l.Current==next);
         });
 
         Test("switching listener owner, rollback after conflict and disarming without starting a broker",async()=>

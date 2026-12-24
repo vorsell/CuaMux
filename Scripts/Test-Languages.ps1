@@ -3,11 +3,12 @@
 param([string]$Path=(Join-Path $PSScriptRoot '../Source/CuaMux.Panel/Languages'))
 $ErrorActionPreference='Stop'
 $source=Join-Path $PSScriptRoot '../Source'
-if (!('CuaMux.Panel.LanguageCatalog' -as [type])) {
+if (!('CuaMux.Panel.LanguageFiles' -as [type])) {
     Add-Type -LiteralPath @((Join-Path $source 'CuaMux.Contracts/LanguageId.cs'),
-        (Join-Path $source 'CuaMux.Panel/LanguageCatalog.cs')) -CompilerOptions '/nullable:enable'
+        (Join-Path $source 'CuaMux.Panel.Core/LanguageCatalog.cs'),
+        (Join-Path $source 'CuaMux.Panel/LanguageFiles.cs')) -CompilerOptions '/nullable:enable'
 }
-$catalog=[CuaMux.Panel.LanguageCatalog]::Load((Resolve-Path -LiteralPath $Path).Path)
+$catalog=[CuaMux.Panel.LanguageFiles]::Load((Resolve-Path -LiteralPath $Path).Path)
 foreach ($code in $catalog.Codes) {Write-Output "$code  $($catalog.Name($code))"}
 foreach ($issue in $catalog.Issues) {Write-Output $issue}
 if ($catalog.Issues.Count) {throw "Language check failed with $($catalog.Issues.Count) issue(s)"}

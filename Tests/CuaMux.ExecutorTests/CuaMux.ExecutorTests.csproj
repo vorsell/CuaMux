@@ -5,6 +5,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Source/Platforms/Windows/CuaMux.Driver.Windows/CuaMux.Driver.Windows.csproj" />
     <ProjectReference Include="../../Source/CuaMux.Driver/CuaMux.Driver.csproj" />
     <ProjectReference Include="../../Source/CuaMux.Manager/CuaMux.Manager.csproj" />
   </ItemGroup>

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CuaMux.Contracts;
 
-namespace CuaMux.Panel;
+namespace CuaMux.Panel.Core;
+
+public sealed record LanguagePart(string Name,string? Json,string? Error=null);
+public sealed record LanguagePack(string Id,IEnumerable<LanguagePart> Parts,string? Error=null);
 
 // Shared with Test-Languages.ps1. Never use a preference to construct a file name.
 public sealed class LanguageCatalog
@@ -16,35 +18,24 @@ public sealed class LanguageCatalog
     public IReadOnlyList<string> Issues=>issues;
     public string[] Codes=>packs.Keys.OrderBy(k=>k switch {"zh"=>0,"en"=>1,_=>2})
         .ThenBy(k=>k,StringComparer.Ordinal).ToArray();
-    internal IEnumerable<string> Keys(string id)=>packs.TryGetValue(id,out var pack)?pack.Keys:Array.Empty<string>();
+    public IEnumerable<string> Keys(string id)=>packs.TryGetValue(id,out var pack)?pack.Keys:Array.Empty<string>();
     public string Name(string id)=>packs.GetValueOrDefault(id)?.GetValueOrDefault("languageName")??id;
     public string Text(string id,string key)=>packs.GetValueOrDefault(id)?.GetValueOrDefault(key)
         ??packs.GetValueOrDefault("en")?.GetValueOrDefault(key)??key;
 
-    public static LanguageCatalog Load(string root)
+    public static LanguageCatalog Parse(IEnumerable<LanguagePack> packs)
     {
         var catalog=new LanguageCatalog();
-        try
+        foreach(var pack in packs)
         {
-            var directory=new DirectoryInfo(root);
-            // A pack is either <id>.json or <id>/*.json. Never descend through directory links.
-            foreach(var file in directory.GetFiles("*.json").OrderBy(f=>f.Name,StringComparer.Ordinal))
-                catalog.Read(Path.GetFileNameWithoutExtension(file.Name),[file]);
-            foreach(var dir in directory.GetDirectories().OrderBy(d=>d.Name,StringComparer.Ordinal))
-            {
-                if(dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                try {catalog.Read(dir.Name,dir.GetFiles("*.json").OrderBy(f=>f.Name,StringComparer.Ordinal).ToArray());}
-                catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-                {catalog.issues.Add($"{dir.Name}: {e.GetType().Name}");}
-            }
+            if(pack.Error!=null) catalog.issues.Add($"{pack.Id}: {pack.Error}");
+            else catalog.Read(pack.Id,pack.Parts);
         }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException)
-        {catalog.issues.Add($"Languages: {e.GetType().Name}");}
         catalog.Check();
         return catalog;
     }
 
-    private void Read(string id,FileInfo[] files)
+    private void Read(string id,IEnumerable<LanguagePart> files)
     {
         id=id.ToLowerInvariant();
         if(!LanguageId.Valid(id)) {issues.Add($"{id}: invalid language ID");return;}
@@ -56,9 +47,9 @@ public sealed class LanguageCatalog
         {
             try
             {
-                if(file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length>1024*1024)
-                {issues.Add($"{id}/{file.Name}: link or oversized file");continue;}
-                using var json=JsonDocument.Parse(File.ReadAllText(file.FullName));
+                if(file.Json==null)
+                {issues.Add($"{id}/{file.Name}: {file.Error}");continue;}
+                using var json=JsonDocument.Parse(file.Json);
                 if(json.RootElement.ValueKind!=JsonValueKind.Object)
                 {issues.Add($"{id}/{file.Name}: expected a JSON object");continue;}
                 loaded=true;
@@ -73,7 +64,7 @@ public sealed class LanguageCatalog
                     entries.Add(key,value);
                 }
             }
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException)
+            catch(JsonException e)
             {issues.Add($"{id}/{file.Name}: {e.Message}");}
         }
         if(!loaded) {issues.Add($"{id}: no valid JSON files");return;}

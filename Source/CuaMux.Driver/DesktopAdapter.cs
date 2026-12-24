@@ -1,3 +1,4 @@
+using CuaMux.Platform;
 using CuaMux.Contracts;
 using CuaMux.Transport;
 using System.Text.Json.Nodes;
@@ -7,7 +8,9 @@ namespace CuaMux.Driver;
 public sealed partial class DesktopAdapter : IDisposable
 {
     private readonly IDriver driver;
-    private readonly WindowEvents events = new();
+    private readonly IDesktopState desktop;
+    private readonly IWindowSystem system;
+    public Capabilities Capabilities { get; }
     private readonly WindowCatalog windows;
     private readonly Dictionary<string,NativeTree> trees=[];
     private readonly Dictionary<string,(string Window, FrameInfo Frame)> frames=[];
@@ -18,12 +21,19 @@ public sealed partial class DesktopAdapter : IDisposable
     // ABI operations share the native snapshot store. Never run two mutations against the same native reference.
     private readonly SemaphoreSlim lane=new(1,1);
     private readonly bool elevated;
-    public DesktopAdapter(DriverSession session)
+    internal DesktopAdapter(IDriver driver,IDesktopState desktop,IWindowSystem system,bool elevated)
     {
-        driver=session;
-        elevated=LocalPipes.CurrentPrivilege()==Privilege.Elevated;
-        windows=new(driver,events,elevated);
+        this.driver=driver;
+        this.desktop=desktop;
+        this.system=system;
+        this.elevated=elevated;
+        windows=new(driver,system,desktop,elevated);
+        Capabilities=DriverCapabilities.Describe(driver,system);
     }
+
+    private ToolCall Map(Target target,ClientStep step,NativeTree? tree,FrameInfo? frame) =>
+        Actions.Map(target,step,tree,frame,step.Coordinate && frame==null
+            ? system.InputArea(target.Key.DriverId,target.Info.Bounds) : null);
 
     public async Task<Reply> ExecuteAsync(ExecutionGate.Work work)
     {
@@ -73,6 +83,8 @@ public sealed partial class DesktopAdapter : IDisposable
                 return Done(DesktopPayload.Encode(found));
             }
             if (op==null || op.Unsupported) return Bad(Failure.Unsupported);
+            if(DriverCapabilities.FailureFor(system.SupportFor(op.Action)) is {} unavailable)
+                return Bad(unavailable);
             var target=windows.Check(id);
             if(op.ConditionalWait)
             {
@@ -80,12 +92,12 @@ public sealed partial class DesktopAdapter : IDisposable
                 await WaitForConditionAsync(op,target,held=>entered=held,token);
                 return Done();
             }
-            if(Windows.WindowCommand(op.Action))
+            if(Actions.WindowCommand(op.Action))
             {
                 void CheckWindow()
                 {
                     windows.Check(id);
-                    if(!elevated && op.Action==ActionKind.Activate && DesktopState.ForegroundPrivilege()!=Privilege.Standard)
+                    if(!elevated && op.Action==ActionKind.Activate && desktop.ForegroundPrivilege()!=Privilege.Standard)
                         throw new DriverError(Failure.PermissionRequired);
                 }
                 bool accepted=false;
@@ -97,22 +109,22 @@ public sealed partial class DesktopAdapter : IDisposable
                         CheckWindow();
                         submitted=true;
                         activation=driver.InvokeAsync("bring_to_front",
-                            new {pid=target.Info.Pid,window_id=(long)target.Key.Handle},token);
+                            new {pid=target.Info.Pid,window_id=target.Key.DriverId},token);
                     });
                     await activation!;
                     accepted=true;
                 }
-                else CheckGate(()=>{ CheckWindow(); submitted=true; accepted=Windows.Post(target.Key.Handle,op); });
+                else CheckGate(()=>{ CheckWindow(); submitted=true; accepted=system.Post(target.Key.DriverId,op); });
                 Invalidate();
                 if(!accepted) return Bad(Failure.ExecutionFailed,true);
                 WindowInfo? observed=null;
                 for(int n=0;n<15;n++)
                 {
                     observed=windows.Current(id)?.Info;
-                    if(Windows.Changed(op,observed)) break;
+                    if(Actions.Changed(op,observed)) break;
                     await Task.Delay(30,token);
                 }
-                return Done(state:observed,effect:Windows.Changed(op,observed));
+                return Done(state:observed,effect:Actions.Changed(op,observed));
             }
             if(target.Info.State=="minimized") return Bad(Failure.TargetChanged);
             // The Manager performed any long wait. Never continue waiting after its final checks.
@@ -123,20 +135,20 @@ public sealed partial class DesktopAdapter : IDisposable
             if(op.Action==ActionKind.MovePointer)
             {
                 var (x,y)=Actions.Point(currentTarget.Info,op,frame);
-                var point=new Point(target.Info.Bounds.X+x,target.Info.Bounds.Y+y);
+                var point=new ScreenPoint(target.Info.Bounds.X+x,target.Info.Bounds.Y+y);
                 CheckGate(()=>
                 {
                     var final=windows.Check(id);
                     if(!Actions.SameView(currentTarget.Info,final.Info) || !final.Info.Focused ||
-                        !Windows.Hit(final.Key.Handle,point)) throw new DriverError(Failure.TargetChanged);
+                        !system.Hit(final.Key.DriverId,point)) throw new DriverError(Failure.TargetChanged);
                     submitted=true;
-                    if(!Windows.MovePointer(point)) throw new DriverError(Failure.ExecutionFailed);
+                    if(!system.MovePointer(point)) throw new DriverError(Failure.ExecutionFailed);
                 });
                 Invalidate();
                 var state=windows.Current(id)?.Info;
-                return Done(state:state,effect:state?.Focused==true && Windows.At(point) && Windows.Hit(target.Key.Handle,point));
+                return Done(state:state,effect:state?.Focused==true && system.At(point) && system.Hit(target.Key.DriverId,point));
             }
-            var call=Actions.Map(currentTarget,op,trees.GetValueOrDefault(id),frame);
+            var call=Map(currentTarget,op,trees.GetValueOrDefault(id),frame);
             if(!driver.Supports(call.Name)) return Bad(Failure.Unsupported);
             if(op.Writes || op.Action is ActionKind.Tree or ActionKind.Probe) trees.Remove(id);
             if(op.Writes) ForgetFrames(id);
@@ -148,7 +160,7 @@ public sealed partial class DesktopAdapter : IDisposable
                 CheckInputConditions(op,final.Info);
                 if(op.Coordinate && op.Frame==null)
                 {
-                    var verified=Actions.Map(final,op,null,null);
+                    var verified=Map(final,op,null,null);
                     if(!call.Args.SequenceEqual(verified.Args)) throw new DriverError(Failure.TargetChanged);
                 }
                 if(op.Foreground && op.Coordinate)
@@ -156,7 +168,7 @@ public sealed partial class DesktopAdapter : IDisposable
                     bool Visible(bool end)
                     {
                         var (x,y)=Actions.Point(final.Info,op,frame,end);
-                        return Windows.Hit(final.Key.Handle,new(final.Info.Bounds.X+x,final.Info.Bounds.Y+y));
+                        return system.Hit(final.Key.DriverId,new(final.Info.Bounds.X+x,final.Info.Bounds.Y+y));
                     }
                     if(!Visible(false) || op.Action==ActionKind.Drag && !Visible(true)) throw new DriverError(Failure.TargetChanged);
                 }
@@ -168,11 +180,11 @@ public sealed partial class DesktopAdapter : IDisposable
             token.ThrowIfCancellationRequested();
             if(op.Writes) return Done(state:windows.Current(id)?.Info,effect:false);
             var data=raw["structuredContent"] as JsonObject ?? throw new DriverError(Failure.InvalidReply);
-            if(data["window_id"]?.ToString()!=target.Key.Handle.ToString() || data["pid"]?.ToString()!=target.Key.Pid.ToString() ||
+            if(data["window_id"]?.ToString()!=target.Key.DriverId.ToString() || data["pid"]?.ToString()!=target.Key.Pid.ToString() ||
                 !Actions.SameView(target.Info,windows.Check(id).Info)) return Bad(Failure.TargetChanged);
             if(op.Action==ActionKind.Capture)
             {
-                var captured=Images.Read(raw,target.Info,op,target.Key.Handle);
+                var captured=system.Render(CaptureSource.Decode(raw),target.Info,op,target.Key.DriverId);
                 token.ThrowIfCancellationRequested();
                 while(frames.Count>=1024) frames.Remove(frames.Keys.First());
                 frames[captured.Frame.Id]=(id,captured.Frame);
@@ -193,5 +205,5 @@ public sealed partial class DesktopAdapter : IDisposable
         catch(Exception) { return Bad(Failure.ExecutionFailed,true); }
         finally { if(entered) lane.Release(); }
     }
-    public void Dispose() { events.Dispose(); lane.Dispose(); }
+    public void Dispose() { system.Dispose(); lane.Dispose(); }
 }

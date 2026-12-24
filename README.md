@@ -4,7 +4,7 @@
 
 ## 中文
 
-**0.5.1-dev · Windows x64**　CuaMux 让多个 AI 助手和脚本共用一台 Windows 桌面。每个会话绑定一个窗口，可以按截图坐标或无障碍控件操作。后台协调同窗输入，用户可以在面板分配权限、审批请求、暂停或紧急停止操作。
+**0.5.2-dev · Windows x64**　CuaMux 让多个 AI 助手和脚本共用一台 Windows 桌面。每个会话绑定一个窗口，可以按截图坐标或无障碍控件操作。后台协调同窗输入，用户可以在面板分配权限、审批请求、暂停或紧急停止操作。
 
 ### 从源码开始
 
@@ -38,7 +38,7 @@ Invoke-CuaMux help
 
 ## English
 
-**0.5.1-dev · Windows x64**　CuaMux lets AI assistants and scripts share a Windows desktop. Each session binds to one window and can act on screenshot coordinates or accessibility controls. The Manager coordinates input to the same window. Use the panel to grant permissions, review requests, pause work or trigger an emergency stop.
+**0.5.2-dev · Windows x64**　CuaMux lets AI assistants and scripts share a Windows desktop. Each session binds to one window and can act on screenshot coordinates or accessibility controls. The Manager coordinates input to the same window. Use the panel to grant permissions, review requests, pause work or trigger an emergency stop.
 
 ### Build from source
 

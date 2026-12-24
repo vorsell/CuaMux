@@ -1,11 +1,10 @@
-using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using CuaMux.Manager;
 
 namespace CuaMux.Client;
 
 // Only the ordinary Manager host owns this queue. The panel can restart without replaying audio.
-internal sealed class WindowsSounds : IAsyncDisposable
+internal sealed class SoundQueue : IAsyncDisposable
 {
     private readonly Channel<(SoundCue Cue,bool RespectQuiet,long Preview)> inbox =
         Channel.CreateBounded<(SoundCue,bool,long)>(new BoundedChannelOptions(8)
@@ -15,9 +14,8 @@ internal sealed class WindowsSounds : IAsyncDisposable
     private readonly Task consumer;
 
     private long latestPreview;
-    public WindowsSounds() : this(CanNotify,Play) { }
-    internal WindowsSounds(Func<bool> canNotify,Action<SoundCue> play) : this(canNotify,(cue,_)=>play(cue)) { }
-    internal WindowsSounds(Func<bool> canNotify,Action<SoundCue,bool> play)=>consumer=ConsumeAsync(canNotify,play);
+    internal SoundQueue(Func<bool> canNotify,Action<SoundCue> play) : this(canNotify,(cue,_)=>play(cue)) { }
+    internal SoundQueue(Func<bool> canNotify,Action<SoundCue,bool> play)=>consumer=ConsumeAsync(canNotify,play);
     public void Post(SoundCue cue,bool respectQuiet)=>inbox.Writer.TryWrite((cue,respectQuiet,0));
 
     // Only the panel can explicitly request a preview. Never let rapid previews evict real events.
@@ -58,8 +56,6 @@ internal sealed class WindowsSounds : IAsyncDisposable
         await consumer;
     }
 
-    // This is the shell's availability hint, not proof that a banner reached the user.
-    private static bool CanNotify()=>SHQueryUserNotificationState(out int state)==0 && state==5;
 
     // SND_ASYNC retains this address after the call returns. The four small pinned buffers
     // stay rooted for the lifetime of this Manager process. Never take paths from requests.
@@ -69,25 +65,10 @@ internal sealed class WindowsSounds : IAsyncDisposable
 
     private static byte[] Read(SoundCue cue)
     {
-        using var stream=typeof(WindowsSounds).Assembly.GetManifestResourceStream($"Audio.{cue}.wav")
+        using var stream=typeof(SoundQueue).Assembly.GetManifestResourceStream($"Audio.{cue}.wav")
             ??throw new InvalidOperationException("MISSING_AUDIO");
         var bytes=GC.AllocateArray<byte>(checked((int)stream.Length),pinned:true);
         stream.ReadExactly(bytes);
         return bytes;
     }
-
-    private static void Play(SoundCue cue,bool preview)
-    {
-        const uint asyncFlag=1,noDefault=2,memory=4,noStop=16,system=0x00200000;
-        var data=Clip(cue);
-        // Urgent transitions can interrupt a reminder. A later reminder must not cut off a stop.
-        uint flags=asyncFlag|noDefault|memory|system;
-        if(!preview && cue is SoundCue.Notification or SoundCue.Warning) flags|=noStop;
-        _=PlaySoundW(Marshal.UnsafeAddrOfPinnedArrayElement(data,0),0,flags);
-    }
-
-    [DllImport("shell32.dll",ExactSpelling=true)]
-    private static extern int SHQueryUserNotificationState(out int state);
-    [DllImport("winmm.dll",ExactSpelling=true)]
-    private static extern bool PlaySoundW(nint sound,nint module,uint flags);
 }

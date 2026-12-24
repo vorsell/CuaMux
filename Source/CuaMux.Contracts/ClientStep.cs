@@ -29,13 +29,6 @@ public sealed record ClientStep(ActionKind Action, int? DelayMs = null, bool For
     public bool Guarded => Foreground || WaitForFocus || WaitForPointerInside;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Writes => !ConditionalWait && Action is not (ActionKind.Capture or ActionKind.Wait or ActionKind.Tree or ActionKind.Probe);
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool Unsupported => Action is ActionKind.ScrollControl or ActionKind.KeyDown or ActionKind.KeyUp
-        or ActionKind.MouseDown or ActionKind.MouseUp
-        || Action==ActionKind.MovePointer && !Foreground
-        || Action==ActionKind.DoubleClick && Modifiers!=null
-        || Action==ActionKind.Click && Modifiers!=null &&
-            (!Foreground || !Coordinate || Button is not (null or "left") || Modifiers is not ["ctrl"]);
 
     public void Validate()
     {

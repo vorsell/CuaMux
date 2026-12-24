@@ -23,7 +23,7 @@ public static class StoragePaths
 }
 
 // Only the standard host writes this file. A partial JSON document inherits code defaults.
-public sealed class SettingsStore(string root,string endpoint)
+public sealed class SettingsStore(string root,string endpoint,Func<IOException,bool>? transient=null)
 {
     public string Root { get; }=Path.GetFullPath(root);
     public string FilePath=>Path.Combine(Root,"Config","Manager.local.json");
@@ -53,14 +53,13 @@ public sealed class SettingsStore(string root,string endpoint)
         }
     }
 
-    // Windows can transiently refuse a replace while a freshly written file is being read.
     // Retry the entire validation + replace step, never a delete/move fallback.
-    internal static void ReplaceWithRetry(Action replace)
+    internal void ReplaceWithRetry(Action replace)
     {
         for(int attempt=0;;attempt++)
         {
             try { replace(); return; }
-            catch(IOException e) when(OperatingSystem.IsWindows() && attempt<3 && (e.HResult&0xffff) is 32 or 33 or 1175)
+            catch(IOException e) when(attempt<3 && transient?.Invoke(e)==true)
             { Thread.Sleep(20<<attempt); }
         }
     }

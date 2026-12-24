@@ -1,3 +1,4 @@
+using CuaMux.Platform;
 using CuaMux.Contracts;
 
 namespace CuaMux.Manager;
@@ -111,7 +112,7 @@ public sealed partial class Coordinator
         int version=settingsVersion,epoch=queue.Epoch;
         writingSettings=switchingHotkey=true;
         gui.Signal();
-        Task Change(EmergencyStopSettings settings)=>broker is BrokerLink link?
+        Task Change(EmergencyStopSettings settings)=>broker is IBrokerStopControl link?
             link.ChangeStopAsync(settings):listeners.ChangeAsync(settings);
         try
         {
@@ -139,7 +140,7 @@ public sealed partial class Coordinator
             lock(sync)
             {
                 listenerLost=true;
-                if(!closing && broker is BrokerLink && !Online) BeginClose();
+                if(!closing && broker is IBrokerStopControl && !Online) BeginClose();
                 if(!closing && !queue.Stopped)
                 {
                     StopLocked("listener",null);

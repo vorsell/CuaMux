@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 using CuaMux.Contracts;
 using Control=System.Windows.Forms.Control;
 using System.Runtime.InteropServices;
@@ -7,7 +8,7 @@ namespace CuaMux.Panel;
 
 internal sealed partial class MainWindow : Form, IMessageFilter
 {
-    private readonly PanelClient client;
+    private readonly IPanelConnection client;
     private readonly Tray tray;
     private readonly Icon brand=TrayVisual.Load(TrayStatus.Idle,TrayBadge.None,32);
     private PanelState? latest;
@@ -30,7 +31,7 @@ internal sealed partial class MainWindow : Form, IMessageFilter
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd,out int pid);
 
-    public MainWindow(PanelClient client)
+    public MainWindow(IPanelConnection client)
     {
         this.client=client;
         Name="CuaMuxPanel";Text="CuaMux";AccessibleName=Text;
@@ -107,7 +108,7 @@ internal sealed partial class MainWindow : Form, IMessageFilter
         if(preference!=null && result!="OK") draft.CancelPreference(preference,value!);
         if(ending || IsDisposed || feedback==null) return;
         feedback.ForeColor=result=="OK"?d.Good:d.Danger;
-        feedback.Text=result=="OK"?T("done"):T("failed")+"  ·  "+result;
+        feedback.Text=PanelDecisions.Feedback(result,T);
     }
 
     private void Apply(PanelState update)

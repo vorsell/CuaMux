@@ -1,3 +1,5 @@
+using CuaMux.Platform;
+using CuaMux.Platform.Windows;
 using CuaMux.Contracts;
 using CuaMux.Manager;
 using CuaMux.Transport;
@@ -66,8 +68,8 @@ internal sealed class StopRelay(Scope scope,MessageStream signals,ExecutionGate 
         // The manager may still be committing the switch when the first coverage
         // update arrives. Include the foreground observation in the receipt itself.
         bool ready=listener?.Ready==true;
-        var result=new StopSignal(scope,ready,listener?.Error,null,ready?DesktopState.ForegroundPid():0,
-            ready?DesktopState.ForegroundPrivilege():Privilege.Unknown,command.Request);
+        var result=new StopSignal(scope,ready,listener?.Error,null,ready?WindowsDesktop.Instance.ForegroundPid():0,
+            ready?WindowsDesktop.Instance.ForegroundPrivilege():Privilege.Unknown,command.Request);
         if(!result.Ready) lock(sync) ClearListener();
         await signals.SendAsync(result,end.Token);
     }
@@ -97,11 +99,11 @@ internal sealed class StopRelay(Scope scope,MessageStream signals,ExecutionGate 
                     receive=signals.ReceiveAsync<ArmStop>(end.Token).AsTask();
                     continue;
                 }
-                int pid=DesktopState.ForegroundPid();
+                int pid=WindowsDesktop.Instance.ForegroundPid();
                 if(previous!=pid || !listener.Ready)
                 {
                     previous=pid;
-                    var info=new StopSignal(scope,listener.Ready,listener.Error,null,pid,DesktopState.ForegroundPrivilege());
+                    var info=new StopSignal(scope,listener.Ready,listener.Error,null,pid,WindowsDesktop.Instance.ForegroundPrivilege());
                     if(!info.Ready) lock(sync) ClearListener();
                     await signals.SendAsync(info,end.Token);
                 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CuaMux.Platform;
 using CuaMux.Contracts;
 using CuaMux.Transport;
 
@@ -28,14 +29,15 @@ public interface IExecutor : IAsyncDisposable
 }
 
 // The installation selects one fixed executable. A real backend never falls back to a simulation.
-public sealed class WorkerProcess(string instance, string executable, string? library, bool elevated = false) : IExecutor
+public sealed class WorkerProcess(string instance, string executable, string? library,
+    IDesktopState desktop, Func<IChildListener> listen, bool elevated = false) : IExecutor
 {
     private readonly SemaphoreSlim lifecycle = new(1);
     private volatile ExecutorConnection? link;
     private Process? child;
     public string? Generation => link is { Disconnected.IsCompleted: false } active ? active.Peer.Scope.Generation : null;
     public bool Simulated => library == null;
-    public Privilege Foreground => Simulated ? Privilege.Standard : DesktopState.ForegroundPrivilege();
+    public Privilege Foreground => Simulated ? Privilege.Standard : desktop.ForegroundPrivilege();
     public IReadOnlyList<Window> Windows { get; } = library==null ? [new("window", "Editor"), new("second", "Notes")] : [];
 
     public async Task<IReadOnlyList<Window>> ListAsync(Deadline deadline, CancellationToken token)
@@ -65,7 +67,7 @@ public sealed class WorkerProcess(string instance, string executable, string? li
             };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            var pipes = new LocalPipes();
+            var pipes = listen();
             try
             {
                 child = Process.Start(start) ?? throw new ProtocolException("WORKER_START_FAILED");

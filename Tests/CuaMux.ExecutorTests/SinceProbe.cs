@@ -92,7 +92,7 @@ internal sealed class SinceProbe : Form
 
     private static async Task ReadAsync(string library,int pid,long window,Func<string,Task> step,CancellationToken cancel)
     {
-        await using var session=new DriverSession(library);
+        await using var session=WindowsDriver.Open(library);
         IDriver driver=session;
         int readNumber=0;
         async Task<JsonObject> Read(string? since=null,int limit=2500)

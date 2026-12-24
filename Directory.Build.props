@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <VersionPrefix>0.5.1</VersionPrefix>
+    <VersionPrefix>0.5.2</VersionPrefix>
     <VersionSuffix>dev</VersionSuffix>
     <IsPackable>false</IsPackable>
     <ArtifactsPath>$(MSBuildThisFileDirectory)Results</ArtifactsPath>

@@ -1,3 +1,5 @@
+using CuaMux.Platform;
+using CuaMux.Platform.Windows;
 using System.IO.Pipes;
 using CuaMux.Contracts;
 using CuaMux.Manager;
@@ -21,22 +23,24 @@ internal sealed class Server : IDisposable
         using var lifetime = new CancellationTokenSource();
         string id = Protocol.NewId();
         var scope = new Scope(id, Protocol.NewId());
-        var store=new SettingsStore(Endpoint.Root,Endpoint.Name);
+        var store=new SettingsStore(Endpoint.Root,Endpoint.Name,WindowsProcesses.IsTransientReplace);
+        var desktop=WindowsDesktop.Instance;
         var journal=new FileAudit(store.Logs(settings),settings.Audit);
         var backend = new WorkerProcess(id, settings.Desktop.Library == null ? Endpoint.Mock : Endpoint.Desktop,
-            settings.Desktop.Library);
+            settings.Desktop.Library,desktop,()=>new LocalPipes());
         using var listeners=backend.Simulated ? null : new StopListeners(settings.EmergencyStop,
-            (options,action)=>new WindowsStopListener(options,action));
-        await using var sounds=new WindowsSounds();
+            (options,action)=>new WindowsStopListener(options,action),desktop);
+        await using var sounds=new SoundQueue(WindowsAudio.CanNotify,
+            (cue,preview)=>WindowsAudio.Play(SoundQueue.Clip(cue),preview || cue is SoundCue.EmergencyStop or SoundCue.Resume));
         await using var state = new Coordinator(backend, settings, journal,
-            store:store,stopListeners:listeners,broker:backend.Simulated?null:
+            store:store,applications:new WindowsApplicationLauncher(),stopListeners:listeners,broker:backend.Simulated?null:
                 new BrokerLink(id,new(settings.Desktop.Library!,settings.EmergencyStop),listeners))
             { PostSound=sounds.Post, PreviewSound=sounds.Preview };
         var clients = new List<Task>();
         if (replacement || reopen) state.OpenAfterRestart(reopen);
-        if (!backend.Simulated) state.Desktop(!DesktopState.InputAccessible());
+        if (!backend.Simulated) state.Desktop(!desktop.InputAccessible());
         var panel=new PanelHost(state,id).RunAsync(lifetime.Token);
-        var tick = MonitorAsync(state, !backend.Simulated, lifetime.Token);
+        var tick = MonitorAsync(state, desktop, !backend.Simulated, lifetime.Token);
         try
         {
             while (!state.Exiting.IsCompleted)
@@ -83,7 +87,7 @@ internal sealed class Server : IDisposable
         return state.RestartRequested;
     }
 
-    private static async Task MonitorAsync(Coordinator manager, bool live, CancellationToken token)
+    private static async Task MonitorAsync(Coordinator manager, IDesktopState desktop, bool live, CancellationToken token)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         long last = Environment.TickCount64;
@@ -95,7 +99,7 @@ internal sealed class Server : IDisposable
                 // A long gap may represent sleep. Never replay inputs from before an unobserved interval.
                 if (now-last>5000) manager.Desktop(true);
                 last=now;
-                manager.Desktop(!DesktopState.InputAccessible());
+                manager.Desktop(!desktop.InputAccessible());
             }
             await manager.MaintainAsync();
         }

@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Assert-CuaMuxBuildIdle {
     $running = Get-CimInstance Win32_Process -Filter "Name LIKE 'CuaMux%' OR Name = 'dotnet.exe'" -ErrorAction Stop |
-        Where-Object { $_.Name -like 'CuaMux*' -or $_.CommandLine -match 'CuaMux\.(ProtocolTests|ManagerTests|ExecutorTests|PanelTests|Panel|Broker|Client|MockExecutor|Executor)' }
+        Where-Object { $_.Name -like 'CuaMux*' -or $_.CommandLine -match 'CuaMux\.(CoreTests|ProtocolTests|ManagerTests|ExecutorTests|PanelTests|Panel|Broker|Client|MockExecutor|Executor)' }
     if ($AllowIsolatedTests) {
         $prefix = [IO.Path]::GetFullPath((Join-Path $root 'Results/DesktopTests')) + '\'
         $running = $running | Where-Object {
@@ -32,7 +32,7 @@ try {
     Write-Output "Report $report"
     dotnet build ./CuaMux.slnx -c Release -m:1 --disable-build-servers --source $offline -p:NuGetAudit=false -warnaserror | Tee-Object -FilePath $report
     if ($LASTEXITCODE) { throw 'Offline build failed' }
-    foreach ($suite in 'CuaMux.ProtocolTests','CuaMux.ManagerTests','CuaMux.ExecutorTests','CuaMux.PanelTests') {
+    foreach ($suite in 'CuaMux.CoreTests','CuaMux.ProtocolTests','CuaMux.ManagerTests','CuaMux.ExecutorTests','CuaMux.PanelTests') {
         dotnet "./Results/bin/$suite/release/$suite.dll" | Tee-Object -FilePath $report -Append
         if ($LASTEXITCODE) { throw "$suite failed" }
     }

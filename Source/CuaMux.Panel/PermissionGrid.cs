@@ -1,3 +1,4 @@
+using CuaMux.Panel.Core;
 namespace CuaMux.Panel;
 
 // Keep real, named DataGridView cells for keyboard navigation and UI Automation.

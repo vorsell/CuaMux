@@ -125,6 +125,9 @@ public sealed class ExecutionGate(Scope scope, Capabilities capabilities)
                 {
                     StepKind.Click => gate.Features.BackgroundClick,
                     StepKind.Capture => gate.Features.Capture,
+                    StepKind.Desktop when Request.Steps[index].Operation is {Action:ActionKind.Click,Foreground:false} => gate.Features.BackgroundClick,
+                    StepKind.Desktop when Request.Steps[index].Operation is {Action:ActionKind.SetValue} => gate.Features.SetValue,
+                    StepKind.Desktop when Request.Steps[index].Operation is {Action:ActionKind.Capture} => gate.Features.Capture,
                     StepKind.Wait or StepKind.ListWindows or StepKind.Desktop or StepKind.Authorize or StepKind.Revoke or StepKind.Retire => Support.Supported,
                     _ => Support.Unknown
                 };

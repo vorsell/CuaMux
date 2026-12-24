@@ -1,3 +1,4 @@
+using CuaMux.Platform;
 using CuaMux.Contracts;
 using CuaMux.Transport;
 
@@ -20,7 +21,7 @@ public sealed record ArmStop(Scope Scope,EmergencyStopSettings? Settings=null,st
 }
 
 public sealed class StopListeners(EmergencyStopSettings initial,
-    Func<EmergencyStopSettings,Action<StopPress>,IStopListener> create) : IDisposable
+    Func<EmergencyStopSettings,Action<StopPress>,IStopListener> create, IDesktopState? desktop=null) : IDisposable
 {
     private readonly object sync=new();
     private EmergencyStopSettings settings=initial;
@@ -123,7 +124,7 @@ public sealed class StopListeners(EmergencyStopSettings initial,
         }
         try
         {
-            if(local is WindowsStopListener && !await WindowsStopListener.ReleasedAsync(previous,next))
+            if(local is {} listener && !await listener.WaitForReleaseAsync(previous,next))
                 throw new ProtocolException("HOTKEY_HELD");
             bool high=scope!=null && next.Enabled && next.FollowElevation;
             string? error=await Install(next,high);
@@ -203,13 +204,13 @@ public sealed class StopListeners(EmergencyStopSettings initial,
             var foreground=Privilege.Unknown;
             bool accessible=false;
             int pid=0;
-            if(ready && real && OperatingSystem.IsWindows())
+            if(ready && real && desktop!=null)
             {
-                accessible=DesktopState.InputAccessible();
+                accessible=desktop.InputAccessible();
                 if(accessible)
                 {
-                    pid=DesktopState.ForegroundPid();
-                    foreground=DesktopState.ForegroundPrivilege();
+                    pid=desktop.ForegroundPid();
+                    foreground=desktop.ForegroundPrivilege();
                     if(foreground==Privilege.Unknown && high && remote!.ForegroundPid==pid)
                         foreground=remote.Foreground;
                 }
