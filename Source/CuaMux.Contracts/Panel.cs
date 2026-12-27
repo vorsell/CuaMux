@@ -7,7 +7,7 @@ public enum PanelAction
 {
     Presence,Show,Hide,Exit,Notification,Delivered,Preferences,Pause,Resume,Emergency,Recover,Release,
     Approve,Deny,Revoke,Grant,Unassign,StartBroker,StopBroker,Standby,Wake,Plan,Idle,CancelPlan,Shutdown,
-    RestartPanel,RestartManager,SaveSettings,ApplySettings,RefreshSettings,PreviewSound,SaveGroups,StopAssist
+    RestartPanel,RestartManager,SaveSettings,ApplySettings,RefreshSettings,PreviewSound,SaveGroups,StopAssist,PreviewGroups
 }
 
 public sealed record PanelCommand(PanelAction Action,string? Id=null,int? Version=null,string? Session=null,
@@ -25,7 +25,7 @@ public sealed record PanelCommand(PanelAction Action,string? Id=null,int? Versio
         Protocol.Require(Seconds is null or >=1 and <=2592000 && Operations is null or >=1 and <=100000);
         if(Action is PanelAction.Approve or PanelAction.Deny or PanelAction.Revoke or PanelAction.Unassign or PanelAction.Grant or PanelAction.StopAssist)
             Protocol.Require(Id!=null && Version>=0);
-        Protocol.Require((Groups!=null)==(Action==PanelAction.SaveGroups));
+        Protocol.Require((Groups!=null)==(Action is PanelAction.SaveGroups or PanelAction.PreviewGroups));
         Protocol.Require(Expand==null || Action==PanelAction.SaveGroups && Expand.Length<=512 && Expand.All(x=>x!=null));
         if(Selection!=null)
         {
@@ -70,7 +70,9 @@ public sealed record PanelNotice(long Serial,int Count);
 public sealed record PanelState(GuiMode Mode,long Revision,string Page,bool Focus,string Language,string Theme,
     PanelView View,PanelNotice? Notice=null,string? Request=null,PanelSettings? Settings=null,PanelGroups? Groups=null,PanelGuide? Guide=null);
 public sealed record PanelFrame(Scope Scope,Attachment Payload);
-public sealed record PanelReceipt(string Code) : IBody
+// Missing projection means "not available", never "no changes".
+public sealed record GroupImpact(string Actor,int Version,GrantedItem[] Lost,GrantedItem[] Changed,GrantedItem[] Optional);
+public sealed record PanelReceipt(string Code,GroupImpact[]? Projection=null) : IBody
 {
     public void Validate()=>Protocol.CheckId(Code);
 }

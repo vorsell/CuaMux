@@ -1,0 +1,355 @@
+{
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "maxJson": 262144,
+  "chunkSize": 65536,
+  "maxAttachment": 4194304,
+  "shapes": {
+    "Ability": [
+      "read",
+      "activate",
+      "window",
+      "input"
+    ],
+    "AcceptedChange": {
+      "actor": "string",
+      "version": "int"
+    },
+    "ArchivedPermission": {
+      "key": "string",
+      "group?": "string?",
+      "disabled?": "bool"
+    },
+    "Attachment": {
+      "attachmentId": "string",
+      "mediaType": "string",
+      "byteLength": "int"
+    },
+    "Capabilities": {
+      "backgroundClick": "Support",
+      "setValue": "Support",
+      "capture": "Support",
+      "listenHotkey": "Support",
+      "consumeHotkey": "Support"
+    },
+    "ChannelKind": [
+      "client",
+      "panel",
+      "executor",
+      "control"
+    ],
+    "GrantedItem": {
+      "key": "string",
+      "group": "string",
+      "session": "string?",
+      "until": "long"
+    },
+    "GroupDocument": {
+      "schema": "int",
+      "revision": "int",
+      "groups": "PermissionGroup[]",
+      "profiles": "PermissionGroup[]",
+      "disabled": "string[]",
+      "catalogVersion?": "int",
+      "archived?": "ArchivedPermission[]?",
+      "initialProfile?": "string?",
+      "suggestions?": "GroupSuggestion[]?"
+    },
+    "GroupGrant": {
+      "profile": "string?",
+      "scopes": "GroupScope[]",
+      "adjust?": "bool"
+    },
+    "GroupImpact": {
+      "actor": "string",
+      "version": "int",
+      "lost": "GrantedItem[]",
+      "changed": "GrantedItem[]",
+      "optional": "GrantedItem[]"
+    },
+    "GroupScope": {
+      "id": "string",
+      "session?": "string?",
+      "seconds?": "int?",
+      "keep?": "bool"
+    },
+    "GroupSuggestion": {
+      "category": "string",
+      "group": "string"
+    },
+    "GuiMode": [
+      "off",
+      "tray",
+      "window"
+    ],
+    "Hello": {
+      "channel": "ChannelKind",
+      "version": "ProtocolVersion",
+      "scope?": "Scope?"
+    },
+    "PanelAction": [
+      "presence",
+      "show",
+      "hide",
+      "exit",
+      "notification",
+      "delivered",
+      "preferences",
+      "pause",
+      "resume",
+      "emergency",
+      "recover",
+      "release",
+      "approve",
+      "deny",
+      "revoke",
+      "grant",
+      "unassign",
+      "startBroker",
+      "stopBroker",
+      "standby",
+      "wake",
+      "plan",
+      "idle",
+      "cancelPlan",
+      "shutdown",
+      "restartPanel",
+      "restartManager",
+      "saveSettings",
+      "applySettings",
+      "refreshSettings",
+      "previewSound",
+      "saveGroups",
+      "stopAssist",
+      "previewGroups"
+    ],
+    "PanelActor": {
+      "id": "string",
+      "name": "string",
+      "rights": "string[]",
+      "version": "int",
+      "until": "long",
+      "reviewer": "bool",
+      "session?": "string?",
+      "profile?": "string?",
+      "items?": "GrantedItem[]?"
+    },
+    "PanelCommand": {
+      "action": "PanelAction",
+      "id?": "string?",
+      "version?": "int?",
+      "session?": "string?",
+      "seconds?": "int?",
+      "operations?": "int?",
+      "abilities?": "Ability[]?",
+      "rights?": "string[]?",
+      "language?": "string?",
+      "theme?": "string?",
+      "focused?": "bool",
+      "visible?": "bool",
+      "trayReady?": "bool",
+      "page?": "string?",
+      "notice?": "long?",
+      "epoch?": "int?",
+      "includeInput?": "bool",
+      "changes?": "SettingEdit[]?",
+      "groups?": "GroupDocument?",
+      "selection?": "GroupGrant?",
+      "groupVersion?": "int?",
+      "expand?": "AcceptedChange[]?"
+    },
+    "PanelFrame": {
+      "scope": "Scope",
+      "payload": "Attachment"
+    },
+    "PanelGroups": {
+      "document": "GroupDocument",
+      "defaults": "GroupDocument",
+      "catalog": "string[]",
+      "previewVersion?": "int"
+    },
+    "PanelGuide": {
+      "id": "string",
+      "page": "string",
+      "setting": "string?"
+    },
+    "PanelNotice": {
+      "serial": "long",
+      "count": "int"
+    },
+    "PanelReceipt": {
+      "code": "string",
+      "projection?": "GroupImpact[]?"
+    },
+    "PanelRuntime": {
+      "simulated": "bool",
+      "executor": "bool",
+      "broker": "bool",
+      "elevatedExecutor": "bool",
+      "starting": "bool",
+      "listener": "bool",
+      "hook": "bool",
+      "source": "string",
+      "coverage": "string",
+      "paused": "bool",
+      "stopped": "bool",
+      "confirmed": "bool",
+      "epoch": "int",
+      "locked": "bool",
+      "active": "int",
+      "queued": "int",
+      "idleSeconds": "int",
+      "exclusive": "bool",
+      "canStartBroker": "bool",
+      "audit": "bool",
+      "checkTarget": "bool",
+      "shutdownAt?": "long?",
+      "idlePlan?": "int?",
+      "stopFault?": "bool",
+      "idleDeadline?": "long?",
+      "executorIdleSeconds?": "int",
+      "pinned?": "bool",
+      "stopHotkey?": "string",
+      "hotkeyEnabled?": "bool",
+      "hotkeySwitching?": "bool",
+      "preparing?": "bool"
+    },
+    "PanelSession": {
+      "id": "string",
+      "actor": "string",
+      "owner": "string",
+      "context": "string",
+      "target": "string",
+      "pid": "int",
+      "level": "string",
+      "probe": "string",
+      "expires": "long",
+      "paused": "bool",
+      "granted": "bool"
+    },
+    "PanelSettings": {
+      "version": "int",
+      "fields": "SettingInfo[]",
+      "logs": "string",
+      "screenshots": "string"
+    },
+    "PanelState": {
+      "mode": "GuiMode",
+      "revision": "long",
+      "page": "string",
+      "focus": "bool",
+      "language": "string",
+      "theme": "string",
+      "view": "PanelView",
+      "notice?": "PanelNotice?",
+      "request?": "string?",
+      "settings?": "PanelSettings?",
+      "groups?": "PanelGroups?",
+      "guide?": "PanelGuide?"
+    },
+    "PanelTicket": {
+      "id": "string",
+      "actor": "string",
+      "owner": "string",
+      "target": "string",
+      "kind": "string",
+      "mode": "string",
+      "state": "string",
+      "version": "int",
+      "until": "long",
+      "duration": "int",
+      "operations": "int",
+      "remaining": "int",
+      "abilities": "Ability[]"
+    },
+    "PanelView": {
+      "sessions": "PanelSession[]",
+      "tickets": "PanelTicket[]",
+      "actors": "PanelActor[]",
+      "runtime": "PanelRuntime"
+    },
+    "PermissionGroup": {
+      "id": "string",
+      "name": "string",
+      "members": "string[]"
+    },
+    "Privilege": [
+      "unknown",
+      "standard",
+      "elevated"
+    ],
+    "ProtocolVersion": {
+      "major": "int",
+      "minor": "int"
+    },
+    "RpcError": {
+      "code": "int",
+      "message": "string"
+    },
+    "RpcRequest": {
+      "jsonrpc": "string",
+      "id": "string",
+      "method": "string",
+      "params": "object"
+    },
+    "RpcResponse": {
+      "jsonrpc": "string",
+      "id": "string",
+      "result?": "object?",
+      "error?": "RpcError?"
+    },
+    "Scope": {
+      "instanceId": "string",
+      "generation": "string"
+    },
+    "SettingEdit": {
+      "key": "string",
+      "value": "string"
+    },
+    "SettingEffect": [
+      "live",
+      "next",
+      "restart"
+    ],
+    "SettingInfo": {
+      "key": "string",
+      "group": "string",
+      "kind": "SettingKind",
+      "effect": "SettingEffect",
+      "default": "string",
+      "saved": "string",
+      "current": "string",
+      "choices?": "string[]?",
+      "min?": "int?",
+      "max?": "int?",
+      "tab?": "string",
+      "delegable?": "bool",
+      "category?": "string"
+    },
+    "SettingKind": [
+      "toggle",
+      "number",
+      "choice",
+      "multiple",
+      "text",
+      "directory",
+      "library",
+      "rules"
+    ],
+    "Support": [
+      "unknown",
+      "supported",
+      "unsupported",
+      "permissionRequired"
+    ],
+    "Welcome": {
+      "channel": "ChannelKind",
+      "version": "ProtocolVersion",
+      "scope": "Scope",
+      "privilege": "Privilege",
+      "capabilities": "Capabilities"
+    }
+  }
+}

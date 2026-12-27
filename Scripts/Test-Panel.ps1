@@ -1,9 +1,22 @@
 # Run explicitly from an ordinary Windows PowerShell 7 session.
 # Default: real panel + shell with synthetic sessions. -Library: physical stop/recovery test.
 [CmdletBinding()]
-param([string]$Library,[switch]$Save,[switch]$CheckBroker,[switch]$CheckRestart,[switch]$Notice,[switch]$Preview,[switch]$MixedDpi,[switch]$CheckKeyboard,[switch]$CheckControls,
+param([string]$Library,[switch]$Qt,[switch]$WinForms,[switch]$CheckLock,[switch]$CheckExit,[switch]$Save,[switch]$CheckBroker,[switch]$CheckRestart,[switch]$Notice,[switch]$Preview,[switch]$MixedDpi,[switch]$CheckKeyboard,[switch]$CheckControls,
       [switch]$CheckPermissions,[switch]$CheckShutdown,[switch]$CheckSounds,[switch]$CheckReading,[switch]$GuideReading,[switch]$CheckDisplay,[switch]$CheckStartup,[switch]$CheckRail,
       [ValidateSet('Languages','Settings','Grants','Groups','GrantReading','GrantKeyboard','BatchKeyboard','DialogDpi','Matrix','Timing','TimingBatch','TimingBatchPlain')][string]$Editors)
+# The common smoke, preview and physical checks follow the installed default.
+# WinForms-specific UIA probes retain their existing switches.
+if ($WinForms -and $Qt) {throw 'Select a single panel edition'}
+[void]$PSBoundParameters.Remove('WinForms')
+if (!$WinForms -and !$Library -and @($PSBoundParameters.Keys | Where-Object {$_ -notin 'Preview','Qt'}).Count -eq 0) {
+    & (Join-Path $PSScriptRoot 'Test-PanelQtLive.ps1') -Preview:$Preview
+    return
+}
+if (!$WinForms -and $Library) { $Qt=$true }
+if ($Qt -and (!$Library -or @($PSBoundParameters.Keys | Where-Object {$_ -notin 'Library','Qt','CheckBroker','CheckRestart','CheckLock','CheckExit'}).Count)) {
+    throw 'Use -Qt with -Library and optional physical checks only'
+}
+if (($CheckLock -or $CheckExit) -and !$Qt) {throw 'CheckLock and CheckExit require -Qt'}
 if ($GuideReading) { $CheckReading=$true }
 if ($CheckStartup -or $CheckRail) { $CheckDisplay=$true }
 if ($Editors -and @($PSBoundParameters.Keys | Where-Object {$_ -notin 'Editors','Save'}).Count) {
@@ -15,7 +28,7 @@ if (($CheckKeyboard -or $CheckControls) -and ($Library -or $Preview -or $MixedDp
 if ($MixedDpi -and ($Library -or $Preview -or $CheckBroker -or $Notice)) {throw 'MixedDpi requires an isolated, silent, synthetic session'}
 $ErrorActionPreference='Stop'
 if ($Preview -and ($Library -or $Notice -or $CheckBroker)) { throw 'Preview only accepts synthetic sessions without notifications' }
-if ($CheckRestart -and (!$Library -or $CheckBroker)) {throw 'Use CheckRestart with a local Driver and no Broker'}
+if ($CheckRestart -and (!$Library -or ($CheckBroker -and !$Qt))) {throw 'Use CheckRestart with a local Driver and no Broker'}
 if ($CheckBroker -and !$Library) { throw 'Supply the verified Driver for an interactive Broker check' }
 if ($Library -and ($Notice -or $Save)) { throw 'Images and test reminders are restricted to synthetic data' }
 $root=Split-Path -Parent $PSScriptRoot
@@ -27,22 +40,19 @@ function Write-Check([string]$msg) {
     Write-Host $msg
 }
 function Assert-Panel([bool]$ok,[string]$reason) {if (!$ok) {throw $reason}}
-$apps=@('CuaMux.Client','CuaMux.Panel')
-if ($Library) {
-    $apps+='CuaMux.Executor','CuaMux.Broker'
-    if (!(Test-Path -LiteralPath $Library -PathType Leaf)) { throw 'Driver missing' }
-} else { $apps+='CuaMux.MockExecutor' }
-Copy-Item -LiteralPath @((Join-Path $PSScriptRoot 'Cu.psm1'),(Join-Path $PSScriptRoot 'Cu.Output.ps1'),(Join-Path $PSScriptRoot 'Cu.Windows.ps1')) -Destination (Join-Path $test 'Scripts')
-foreach ($app in $apps) {
-    $sub="Results/bin/$app/release"
-    $dest=Join-Path $test $sub
-    [void][IO.Directory]::CreateDirectory($dest)
-    Get-ChildItem -LiteralPath (Join-Path $root $sub) -File | Where-Object Extension -in '.dll','.json','.exe' |
-        Copy-Item -Destination $dest
-    if ($app -eq 'CuaMux.Panel') {
-        Copy-Item -LiteralPath (Join-Path $root "$sub/Languages") -Destination $dest -Recurse
-    }
-}
+. (Join-Path $PSScriptRoot 'Panel.Install.ps1')
+if ($Qt) {
+    if (!$IsWindows -or [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)) {throw 'Use an ordinary Windows desktop'}
+    if (Get-Process -Name 'CuaMux.Client','CuaMux.Broker' -ErrorAction SilentlyContinue) {throw 'Close other CuaMux listeners first'}
+    . (Join-Path $PSScriptRoot 'Panel.Qt.ps1')
+    . (Join-Path $PSScriptRoot 'Panel.QtRuntime.ps1')
+    . (Join-Path $PSScriptRoot 'Panel.QtSystem.ps1')
+    $stage=Join-Path $test 'Results/bin/CuaMux.Panel/release'
+    $panel=Join-Path $stage 'CuaMux.Panel.exe'
+    Copy-PanelHostFiles -Root $root -Test $test -Library $Library
+    Copy-QtTestInstallation -Manifest (Join-Path $root 'Results/PanelQt/Ninja/install_manifest.txt') -InstallRoot (Join-Path $root 'Results/PanelQt/Install') -Destination $stage -PanelOnly
+} else {Copy-WinFormsTestInstallation -Root $root -Test $test -Library $Library}
 $settings=@{gui=@{startup='off';theme='light'};idleSeconds=300;requests=@{management='dialog'}
     sounds=@{enabled=$false}
     approvalNotification=@{sound=$false;windows=$Notice.IsPresent}
@@ -52,6 +62,7 @@ if ($CheckReading) {
     $settings.idleAction='exit'
     $settings.idleSeconds=8
 }
+if ($Qt) { $settings.gui.language='zh'; $settings.idleSeconds=1200 }
 if ($Library) {$settings.desktop=@{library=$Library;probeMode='off'}}
 [IO.File]::WriteAllText((Join-Path $test 'Config/Manager.local.json'),($settings|ConvertTo-Json -Depth 6))
 if ($CheckPermissions -or $CheckShutdown -or $Editors -or $CheckReading) {
@@ -72,49 +83,11 @@ function Wait-Panel([scriptblock]$Ready,[int]$Seconds=16) {
         $g=$state.gui
         if ($g.exhausted) { throw "Unrecoverable panel failure $($g.error)" }
         if (& $Ready $state) { return $state }
-        Start-Sleep -Milliseconds 160
+        Start-Sleep -Milliseconds $(if ($Qt -and $Seconds -gt 30) {500} else {160})
     } while ([datetime]::UtcNow -lt $end)
     throw "Timeout waiting for $Ready, mode=$($g.mode) running=$($g.running) visible=$($g.visible) page=$($g.page) tray=$($g.tray)"
 }
-function Get-TestPanel([int]$ProcessId) {
-    $proc=Get-Process -Id $ProcessId
-    $expected=Join-Path $test 'Results/bin/CuaMux.Panel/release/CuaMux.Panel.exe'
-    Assert-Panel ($proc.Path -eq $expected) 'Unrelated process'
-    return $proc
-}
-function Get-TestMain([int]$ProcessId) {
-    $null=Get-TestPanel $ProcessId
-    $handle=[PanelFixture]::MainFrame($ProcessId)
-    $form=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
-    Assert-Panel ($form.Current.AutomationId -eq 'CuaMuxPanel') 'Unexpected automation root'
-    return $handle
-}
-function Get-TestControl([int]$ProcessId,[string]$Id) {
-    # The Manager acknowledges appearance before WinForms has rebuilt the controls.
-    # Retry lookup only. Never repeat an invocation or accept a replacement process.
-    $filter=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$Id)
-    $limit=[datetime]::UtcNow.AddSeconds(5)
-    do {
-        try {
-            $form=[System.Windows.Automation.AutomationElement]::FromHandle((Get-TestMain $ProcessId))
-            $node=$form.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$filter)
-            if ($node -and $node.Current.ProcessId -eq $ProcessId) {return $node}
-        } catch [System.Windows.Automation.ElementNotAvailableException] {}
-        Start-Sleep -Milliseconds 100
-    } while ([datetime]::UtcNow -lt $limit)
-    throw "Missing control $Id"
-}
-function Invoke-TestControl([int]$ProcessId,[string]$Id,[int]$Index=-1) {
-    $node=Get-TestControl $ProcessId $Id
-    if ($Index -ge 0) {
-        [PanelFixture]::Select($node.Current.NativeWindowHandle,$Index,$ProcessId)
-    } else {
-        $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    }
-}
-function Get-Editor([int]$ProcessId,[string]$Id) {
-    (Get-TestControl $ProcessId "setting.$Id").GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-}
+. (Join-Path $PSScriptRoot 'Panel.WinForms.ps1')
 function Test-PanelSettings([int]$ProcessId) {
     Assert-Panel (!$Library -and !$Preview -and !$Notice) 'Settings tests need the synthetic fixture'
     $local=Join-Path $test 'Config/Manager.local.json'
@@ -791,11 +764,17 @@ try {
             throw 'Trusted panel accepted a client binding'
         } catch { if ($_.Exception.Message -ne 'WINDOW_NOT_FOUND') {throw} }
         Write-Check 'PASS local Driver and Manager exclude the trusted panel'
-        if ($CheckRestart) { $ready=Test-ManualRestart $ready }
+        if ($Qt) { Test-QtSystemPanel $ready }
+        if ($CheckRestart) {
+            $ready=Test-ManualRestart $ready
+            if ($Qt) { Test-QtSystemPanel $ready }
+        }
         if ($CheckBroker) {
-            Write-Check 'READY user can start Broker from permissions and accept Windows UAC'
+            $page=if ($Qt) {'runtime'} else {'permissions'}
+            Write-Check "READY user can start Broker from $page and accept Windows UAC"
             $ready=Wait-Panel {$args[0].brokerOnline -and $args[0].elevatedListenerReady} 150
-            Assert-Panel (!$ready.elevatedExecutorReady) 'Unexpected privileged work'
+            Assert-Panel (!$ready.elevatedExecutorReady -and $ready.emergencyStop.hookReady -and
+                $ready.emergencyStop.source -eq 'elevated') 'Unexpected elevated state'
             Write-Check 'PASS broker started by user, elevated listener only'
         }
         Write-Check "READY panel=$($ready.gui.pid) source=$($ready.emergencyStop.source) press physical Ctrl+F10 once"
@@ -809,7 +788,13 @@ try {
         $running=Wait-Panel {!$args[0].stopped} 160
         Assert-Panel ($running.instance -eq $ready.instance -and $running.gui.pid -eq $ready.gui.pid) 'Manager or panel restarted'
         Write-Check 'PASS physical stop, client rejected, user recovery in the same instance'
-        if ($CheckBroker) {
+        if ($Qt) {
+            if ($CheckBroker) { $running=Test-QtListenerReturn $running }
+            if ($CheckLock) { $running=Test-QtSessionLock $running }
+            if ($CheckExit) {
+                Test-QtUserExit $running
+            }
+        } elseif ($CheckBroker) {
             $null=& $cu brokerStop -Owner lab
             $null=Wait-Panel {!$args[0].brokerOnline -and $args[0].emergencyStop.source -eq 'local'}
             Write-Check 'PASS listener returned to local'
@@ -1080,7 +1065,7 @@ try {
                 foreach($who in @(@{Owner='lab';Context='main'},@{Owner='second';Context='notes'})) {
                     try {$null=& $cu release @who} catch { Write-Check "CHECK release: $($_.Exception.Message)" }
                 }
-            } elseif ($CheckShutdown -or $CheckPermissions -or $CheckSounds -or $Editors) {
+            } elseif ($Qt -or $CheckShutdown -or $CheckPermissions -or $CheckSounds -or $Editors) {
                 if ((& $cu status -Owner lab).online) { $null=& $cu stop -Owner lab -Now }
             } else { $null=& $cu stop -Owner lab }
             $attempts=if ($CheckReading) {60} else {25}

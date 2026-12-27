@@ -4,6 +4,18 @@
 
 The **Manager** owns identities, sessions, queues and grants. **Services** execute desktop operations. The **panel** hosts the tray icon and controls the Manager. For closing a target app, see [window operations](Usage.md).
 
+## Switch panels
+
+Windows builds select Qt by default. The startup mode defaults to `off`. Use `cu start -Gui window` to open the panel or `cu gui show` with an existing Manager. Save drafts, check for active work and exit the Manager before changing editions. Run [Build.ps1](../../Scripts/Build.ps1) from the repository root.
+
+| Goal | Command |
+| --- | --- |
+| Build the default panel | Set `Qt6_ROOT` and run `./Scripts/Build.ps1` in an x64 developer PowerShell 7 session, or pass `-QtRoot` pointing to the directory containing `lib/cmake/Qt6`. In a regular shell, also pass `-BuildTools` and `-Kits` for the MSVC installation and Windows Kits/10 roots |
+| Restore WinForms | Run `./Scripts/Build.ps1 -Panel WinForms` without the Qt toolchain |
+| Test managed projects alone | Run `./Scripts/Test-Offline.ps1`. Like a standalone `dotnet build`, this leaves the installed panel unchanged |
+
+After a successful build the Manager starts the panel from `Results/bin/CuaMux.Panel/release`. The preceding output is kept in a sibling `previous-*` directory. Configuration survives the switch. Bind sessions again after restarting. If `cu gui status` reports `PANEL_MISSING`, rebuild the complete edition. Keep the two editions, external Qt plugins and test programs separate.
+
 ## Check status first
 
 ```powershell

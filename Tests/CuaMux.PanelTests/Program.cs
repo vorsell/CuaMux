@@ -64,11 +64,22 @@ internal static class Program
             using var bitmap=icon.ToBitmap();
             Check(bitmap.Width==size && bitmap.Height==size && bitmap.GetPixel(0,0).A<16 &&
                 bitmap.GetPixel(size/2,size/2).A>=250,$"icon {state}/{badge}/{size}");
-            // At 100% desktop scaling the tile should reach each edge, with transparent corners.
+            if(badge==TrayBadge.Pending)
+            {
+                var bell=bitmap.GetPixel(size*3/4,size*11/16);
+                Check(bell is { R: >=240, G: >=180 and <=225, B: <40 },$"yellow bell {state}/{size}");
+            }
             if(size==16)
+            {
+                // All tiles reach each edge at 100% scaling. Only the corner recedes for the bell.
                 Check(bitmap.GetPixel(0,8).A>=128 && bitmap.GetPixel(15,8).A>=128 &&
                     bitmap.GetPixel(8,0).A>=128 && bitmap.GetPixel(8,15).A>=128,
                     $"tray padding {state}/{badge}");
+                if(badge==TrayBadge.Pending)
+                    Check(bitmap.GetPixel(15,11).A<16 && bitmap.GetPixel(13,15).A<32 &&
+                        bitmap.GetPixel(15,13).A>=128 && bitmap.GetPixel(11,15).A>=128 &&
+                        bitmap.GetPixel(15,15).A<16,$"bell overhang {state}");
+            }
             if(size==32)
             {
                 using var ms=new MemoryStream();

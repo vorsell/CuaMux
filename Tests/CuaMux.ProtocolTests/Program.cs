@@ -26,8 +26,16 @@ internal static partial class Suite
         throw new InvalidOperationException($"Expected {typeof(T).Name} {code}");
     }
 
-    public static async Task<int> Main()
+    public static async Task<int> Main(string[] args)
     {
+        if (args is ["--panel-schema"])
+        {
+            Console.WriteLine(DescribePanel());
+            return 0;
+        }
+        if (args.Length != 0) return await PanelExchange(args);
+        PanelExamples();
+        Test("panel wire corpus and rejection boundaries", async () => { await CheckedSamples(); });
         ContractCases();
         FrameCases();
         GateCases();

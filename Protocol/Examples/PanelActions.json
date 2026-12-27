@@ -1,0 +1,172 @@
+[
+  {
+    "params": {"action":"presence","visible":true,"focused":true,"trayReady":true,"page":"sessions","notice":7},
+    "trigger": "可见性、焦点、页签或托盘变化", "versionFields": ["notice"], "guard": "notice 对应显示修订号", "confirm": "自动",
+    "failure": "STALE_PANEL", "effect": "后台更新可见、焦点和托盘状态"
+  },
+  {
+    "params": {"action":"show","page":"permissions"},
+    "trigger": "双击托盘或显示", "versionFields": [], "guard": "可选 page，省略时后台选择", "confirm": "直接",
+    "failure": "STALE_PANEL", "effect": "面板显示并请求焦点"
+  },
+  {
+    "params": {"action":"hide"},
+    "trigger": "收起、关闭主窗或 Esc", "versionFields": [], "guard": "当前面板", "confirm": "直接",
+    "failure": "PANEL_HIDDEN", "effect": "隐藏窗口并保留托盘"
+  },
+  {
+    "params": {"action":"exit"},
+    "trigger": "退出面板", "versionFields": [], "guard": "当前面板", "confirm": "直接",
+    "failure": "STALE_PANEL", "effect": "面板退出，后台保留"
+  },
+  {
+    "params": {"action":"notification","notice":9007199254740991},
+    "trigger": "点系统通知", "versionFields": ["notice"], "guard": "待审申请和通知序号仍有效", "confirm": "直接",
+    "failure": "STALE_NOTIFICATION", "effect": "显示当前待审批内容"
+  },
+  {
+    "params": {"action":"delivered","notice":13},
+    "trigger": "已提交横幅通知", "versionFields": ["notice"], "guard": "notice 匹配当前通知", "confirm": "自动",
+    "failure": "STALE_NOTIFICATION", "effect": "后台确认序号，不代表用户已看到"
+  },
+  {
+    "params": {"action":"preferences","language":"zh-CN","theme":"dark"},
+    "trigger": "选择语言或主题", "versionFields": [], "guard": "同时提交语言和主题", "confirm": "直接",
+    "failure": "STALE_PANEL", "effect": "本次外观和设置状态更新"
+  },
+  {
+    "params": {"action":"pause","session":"session_1"},
+    "trigger": "暂停全部或选中会话", "versionFields": [], "guard": "省略 session 为全部", "confirm": "直接",
+    "failure": "SESSION_EXPIRED", "effect": "相应队列暂停执行"
+  },
+  {
+    "params": {"action":"resume","session":"session_1","includeInput":true},
+    "trigger": "恢复全部或选中会话", "versionFields": [], "guard": "省略 session 为全部，includeInput 决定是否放行积压输入", "confirm": "显式选择积压输入",
+    "failure": "STOPPED", "effect": "队列按策略恢复"
+  },
+  {
+    "params": {"action":"emergency"},
+    "trigger": "顶栏或托盘急停", "versionFields": [], "guard": "当前面板", "confirm": "直接",
+    "failure": "PANEL_REQUIRED", "effect": "核对停止代次和停止确认"
+  },
+  {
+    "params": {"action":"recover","epoch":8},
+    "trigger": "解除急停", "versionFields": ["epoch"], "guard": "确认时绑定原停止 epoch", "confirm": "确认",
+    "failure": "STALE_STOP", "effect": "观察 stopped 与恢复结果"
+  },
+  {
+    "params": {"action":"release","session":"session_1"},
+    "trigger": "释放会话", "versionFields": [], "guard": "有效 session", "confirm": "确认",
+    "failure": "SESSION_EXPIRED", "effect": "会话绑定消失"
+  },
+  {
+    "params": {"action":"approve","id":"ticket_1","version":4,"seconds":1800,"operations":2,"abilities":["read","activate","input"]},
+    "trigger": "审批申请", "versionFields": ["version"], "guard": "原申请版本，范围只能缩小", "confirm": "审核范围后确认",
+    "failure": "STALE_REQUEST", "effect": "核对申请状态及实际授权"
+  },
+  {
+    "params": {"action":"deny","id":"ticket_1","version":4},
+    "trigger": "拒绝申请", "versionFields": ["version"], "guard": "原申请版本", "confirm": "直接",
+    "failure": "REQUEST_CLOSED", "effect": "该申请结束"
+  },
+  {
+    "params": {"action":"revoke","id":"ticket_1","version":4},
+    "trigger": "撤销申请或授权", "versionFields": ["version"], "guard": "当前申请版本", "confirm": "确认",
+    "failure": "REQUEST_CLOSED", "effect": "授权失效或待审申请结束"
+  },
+  {
+    "params": {"action":"grant","id":"actor_1","version":3,"groupVersion":5,"selection":{"profile":null,"scopes":[{"id":"observe","seconds":600}]}},
+    "trigger": "分配或调整对话权限", "versionFields": ["version","groupVersion"], "guard": "对话版本和分组修订号，保留组需 adjust 与 keep", "confirm": "选择范围后确认",
+    "failure": "ACCESS_CHANGED", "effect": "核对对话的权限、范围和期限"
+  },
+  {
+    "params": {"action":"unassign","id":"actor_1","version":3},
+    "trigger": "收回对话权限", "versionFields": ["version"], "guard": "原对话授权版本", "confirm": "确认",
+    "failure": "ACCESS_CHANGED", "effect": "对话的委派权限清空"
+  },
+  {
+    "params": {"action":"startBroker"},
+    "trigger": "启动管理员代理", "versionFields": [], "guard": "允许预启动且桌面未锁定", "confirm": "确认并遵循系统 UAC",
+    "failure": "ELEVATION_UNAVAILABLE", "effect": "核对代理在线和监听交接"
+  },
+  {
+    "params": {"action":"stopBroker"},
+    "trigger": "关闭管理员代理", "versionFields": [], "guard": "当前面板", "confirm": "确认",
+    "failure": "STALE_PANEL", "effect": "代理退出并核对普通监听器覆盖"
+  },
+  {
+    "params": {"action":"standby"},
+    "trigger": "服务待机", "versionFields": [], "guard": "无会话和忙碌工作", "confirm": "直接",
+    "failure": "BUSY", "effect": "执行服务释放"
+  },
+  {
+    "params": {"action":"wake"},
+    "trigger": "唤醒服务", "versionFields": [], "guard": "服务未在释放且桌面未锁定", "confirm": "直接",
+    "failure": "UNAVAILABLE", "effect": "核对执行端就绪"
+  },
+  {
+    "params": {"action":"plan","seconds":60},
+    "trigger": "定时关闭后台", "versionFields": [], "guard": "正整数秒，零秒走 shutdown", "confirm": "直接",
+    "failure": "STOPPED", "effect": "显示关闭时间"
+  },
+  {
+    "params": {"action":"idle","seconds":300},
+    "trigger": "空闲关闭后台", "versionFields": [], "guard": "按空闲秒数计算", "confirm": "直接",
+    "failure": "STOPPED", "effect": "更新空闲计划及截止时间"
+  },
+  {
+    "params": {"action":"cancelPlan"},
+    "trigger": "取消关闭计划", "versionFields": [], "guard": "当前面板", "confirm": "直接",
+    "failure": "STALE_PANEL", "effect": "关闭计划清除"
+  },
+  {
+    "params": {"action":"shutdown"},
+    "trigger": "立即关闭后台", "versionFields": [], "guard": "当前面板", "confirm": "确认",
+    "failure": "STALE_PANEL", "effect": "后台退出，可能先于回执断开"
+  },
+  {
+    "params": {"action":"restartPanel"},
+    "trigger": "重启面板", "versionFields": [], "guard": "当前面板", "confirm": "直接",
+    "failure": "STALE_PANEL", "effect": "新一代面板启动并接收现有状态"
+  },
+  {
+    "params": {"action":"restartManager","epoch":8},
+    "trigger": "重启后台", "versionFields": ["epoch"], "guard": "原停止 epoch，重新检查已保存配置", "confirm": "确认",
+    "failure": "STOPPED", "effect": "核对新后台和重新加载的状态"
+  },
+  {
+    "params": {"action":"saveSettings","version":7,"changes":[{"key":"gui.theme","value":"dark"}]},
+    "trigger": "保存当前设置页", "versionFields": ["version"], "guard": "原设置版本和去重后的补丁", "confirm": "按规则提示确认",
+    "failure": "CONFIG_CHANGED", "effect": "核对保存值，不修改运行值"
+  },
+  {
+    "params": {"action":"applySettings","version":7,"changes":[{"key":"gui.theme","value":"dark"}]},
+    "trigger": "应用当前设置页", "versionFields": ["version"], "guard": "原设置版本，排除重启生效的项", "confirm": "按规则提示确认",
+    "failure": "CONFIG_CHANGED", "effect": "核对运行值，不写文件"
+  },
+  {
+    "params": {"action":"refreshSettings"},
+    "trigger": "刷新配置", "versionFields": [], "guard": "当前面板，分组页的本地重置另行处理", "confirm": "直接",
+    "failure": "BUSY", "effect": "核对重新读取的设置及草稿"
+  },
+  {
+    "params": {"action":"previewSound","id":"notification"},
+    "trigger": "试听提醒", "versionFields": [], "guard": "四种已知提示音之一", "confirm": "直接",
+    "failure": "INVALID_CUE", "effect": "发起预览，回执不证明听到声音"
+  },
+  {
+    "params": {"action":"saveGroups","groups":{"schema":1,"revision":5,"groups":[{"id":"observe","name":"观察","members":["Read"]}],"profiles":[],"disabled":[]},"expand":[{"actor":"actor_1","version":3}]},
+    "trigger": "保存权限组", "versionFields": ["groups.revision","expand[].version"], "guard": "组修订号和每个同意扩权的对话版本", "confirm": "扩权逐项勾选再确认",
+    "failure": "GROUPS_CHANGED", "effect": "观察新修订号和实际生效范围"
+  },
+  {
+    "params": {"action":"previewGroups","groups":{"schema":1,"revision":5,"groups":[{"id":"observe","name":"观察","members":["Read"]}],"profiles":[],"disabled":[]}},
+    "trigger": "预览分组变更", "versionFields": ["groups.revision"], "guard": "面板专用，previewVersion 为 1，校验当前修订", "confirm": "只读",
+    "failure": "GROUPS_CHANGED", "effect": "后台返回移除、变化、可选扩权的权限 ID、对话版本、范围和期限，不写入授权"
+  },
+  {
+    "params": {"action":"stopAssist","id":"actor_1","version":3},
+    "trigger": "停止界面辅助", "versionFields": ["version"], "guard": "对话版本且拥有辅助权", "confirm": "直接",
+    "failure": "ACCESS_CHANGED", "effect": "取消辅助并清除对应引导"
+  }
+]

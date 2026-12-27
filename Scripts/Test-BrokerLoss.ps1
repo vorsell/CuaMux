@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$TestId,
-    [ValidateRange(1,2147483647)][int]$DisposablePid
+    [ValidateRange(1,2147483647)][int]$DisposablePid,
+    [switch]$WaitForRead
 )
 $ErrorActionPreference='Stop'
 $base=Split-Path -Parent $PSScriptRoot
@@ -21,6 +22,17 @@ if ($PSBoundParameters.ContainsKey('DisposablePid')) {
             $target.MainModule.FileName -ne $expected -or
             $target.StartTime.ToUniversalTime() -lt [IO.Directory]::GetCreationTimeUtc($privateRoot) -or
             $target.StartTime.ToUniversalTime() -lt [datetime]::UtcNow.AddMinutes(-3)) { throw 'Wrong test process' }
+        if ($WaitForRead) {
+            # Hold the verified process handle across the wait. No path, command,
+            # process name or event name is supplied by the ordinary client.
+            $prefix="Local\CuaMux-ReadLoss-$TestId-$DisposablePid"
+            $gate=[Threading.EventWaitHandle]::OpenExisting("$prefix-Go")
+            try {
+                $armed=[Threading.EventWaitHandle]::OpenExisting("$prefix-Ready")
+                try { [void]$armed.Set() } finally { $armed.Dispose() }
+                if (!$gate.WaitOne(55000) -or $target.HasExited) {throw 'No live in-flight test'}
+            } finally { $gate.Dispose() }
+        }
         $target.Kill()
         if (!$target.WaitForExit(5000)) { throw 'Temporary Broker still alive' }
     } finally { $target.Dispose() }

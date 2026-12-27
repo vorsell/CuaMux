@@ -49,6 +49,7 @@ public sealed partial class Coordinator
     internal async Task<PanelReceipt> PanelActionAsync(int generation,int pid,PanelCommand q,CancellationToken token)
     {
         string code="OK";
+        GroupImpact[]? projection=null;
         try
         {
             q.Validate();
@@ -70,7 +71,15 @@ public sealed partial class Coordinator
                 Protocol.Require(gui.Mode!=GuiMode.Off || q.Action is PanelAction.Show or PanelAction.Exit
                     or PanelAction.Delivered or PanelAction.Notification,"PANEL_HIDDEN");
                 Sweep();
-                work=ApplyPanel(q,token);
+                if(q.Action==PanelAction.PreviewGroups)
+                {
+                    Protocol.Require(!queue.Stopped && !queue.Locked,"STOPPED");
+                    var baseline=groups.Current;
+                    var actors=registry.Actors.Select(a=>new GroupInput(a.Id,a.Access,a.Profile,a.Items)).ToArray();
+                    var now=Now;
+                    work=Task.Run(()=>projection=PreviewGroups(q.Groups!,baseline,actors,now,token),token);
+                }
+                else work=ApplyPanel(q,token);
             }
             if(work!=null) await work;
         }
@@ -84,7 +93,7 @@ public sealed partial class Coordinator
                     Source:q.Action==PanelAction.Delivered?"Panel":"User"));
             gui.Signal();
         }
-        return new(code);
+        return new(code,code=="OK"?projection:null);
     }
 
     private Task? ApplyPanel(PanelCommand q,CancellationToken token)

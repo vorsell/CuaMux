@@ -1,4 +1,3 @@
-using CuaMux.Platform.Windows;
 using System.Diagnostics;
 using CuaMux.Contracts;
 using CuaMux.Manager;
@@ -8,9 +7,8 @@ namespace CuaMux.Client;
 
 // The panel never connects to the public endpoint. Both private pipes bind this exact
 // child PID. The manager keeps the process handle until the previous instance exits.
-internal sealed class PanelHost(Coordinator state,string instance)
+internal sealed class PanelHost(Coordinator state,string instance,Func<IChildListener> listen,Func<Process> launch)
 {
-    private static readonly string Image=WindowsProcesses.Image(HostImage.Panel);
 
     public async Task RunAsync(CancellationToken token)
     {
@@ -34,16 +32,11 @@ internal sealed class PanelHost(Coordinator state,string instance)
 
     private async Task ServeAsync(int version,CancellationToken token)
     {
-        Protocol.Require(File.Exists(Image),"PANEL_MISSING");
         var scope=new Scope(instance,Protocol.NewId());
-        using var pipes=new LocalPipes();
+        using var pipes=listen();
         using var end=CancellationTokenSource.CreateLinkedTokenSource(token);
         end.CancelAfter(TimeSpan.FromSeconds(12));
-        using var child=Process.Start(new ProcessStartInfo(Image,"--panel")
-        {
-            WorkingDirectory=Path.GetDirectoryName(Image)!,UseShellExecute=false,CreateNoWindow=true,
-            RedirectStandardInput=true
-        })??throw new ProtocolException("PANEL_FAILED");
+        using var child=launch();
         try
         {
             await child.StandardInput.WriteLineAsync($"{pipes.Name} {Environment.ProcessId} {scope.InstanceId} {scope.Generation}");

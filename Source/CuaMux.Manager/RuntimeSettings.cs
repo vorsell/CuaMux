@@ -40,7 +40,9 @@ public sealed partial class Coordinator
         var previous=savedSettings;
         Settings? write=q.Action==PanelAction.SaveSettings?SettingsPolicy.Patch(previous,q.Changes!,false):null;
         writingSettings=true;
-        return PersistAsync(store,previous,write,token);
+        int savingGeneration=gui.Generation,epoch=queue.Epoch;
+        return PersistAsync(store,previous,write,token,()=>gui.Wanted && gui.Generation==savingGeneration &&
+            queue.Epoch==epoch && !queue.Stopped && !closing && settingsVersion==q.Version);
     }
 
     private async Task PersistAsync(SettingsStore store,Settings previous,Settings? write,CancellationToken token,Func<bool>? valid=null)

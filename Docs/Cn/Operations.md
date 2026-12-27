@@ -4,6 +4,18 @@
 
 **后台**管理身份、会话、队列和权限。**服务**执行桌面操作。**面板**显示和管理后台，托盘属于面板。关闭目标程序请看[窗口操作](Usage.md)。
 
+## 切换面板
+
+Windows 默认选择 Qt。启动方式保持独立，默认 `off`，用 `cu start -Gui window` 打开面板，已有后台可用 `cu gui show`。切换前先保存面板草稿，确认没有其他任务，再退出后台。从仓库根目录运行一次 [Build.ps1](../../Scripts/Build.ps1)。
+
+| 目的 | 命令 |
+| --- | --- |
+| 构建默认面板 | 在 x64 开发者 PowerShell 7 设置 `Qt6_ROOT` 后运行 `./Scripts/Build.ps1`。也可以传 `-QtRoot`，指向包含 `lib/cmake/Qt6` 的目录。普通 PowerShell 另加 `-BuildTools` 和 `-Kits`，分别指向 MSVC 安装根和 Windows Kits/10 |
+| 恢复 WinForms | `./Scripts/Build.ps1 -Panel WinForms`，无需 Qt 工具链 |
+| 仅测试托管项目 | `./Scripts/Test-Offline.ps1`。与单独运行 `dotnet build` 一样，不安装或替换当前面板 |
+
+构建成功后，后台从固定的 `Results/bin/CuaMux.Panel/release` 启动面板。上次输出保留在同级 `previous-*` 目录。配置文件沿用，重启后需重新绑定。若 `cu gui status` 返回 `PANEL_MISSING`，检查是否构建了完整面板，按上表重建。请勿将两套输出、其他 Qt 插件或测试程序放在一起。
+
 ## 先检查运行状态
 
 ```powershell

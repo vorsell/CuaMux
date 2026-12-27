@@ -52,6 +52,6 @@ public sealed record GrantedItem(string Key,string Group,
         return result.ToArray();
     }
 }
-public sealed record PanelGroups(GroupDocument Document,GroupDocument Defaults,string[] Catalog);
+public sealed record PanelGroups(GroupDocument Document,GroupDocument Defaults,string[] Catalog,int PreviewVersion=0);
 public sealed record PanelGuide(string Id,string Page,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.Never)] string? Setting);

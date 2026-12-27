@@ -17,6 +17,32 @@ internal static partial class Suite
         static async Task<string> Act(Host host,int gen,PanelCommand cmd)=>
             (await host.Manager.PanelActionAsync(gen,70,cmd,default)).Code;
 
+        Test("panel group preview is read-only, scoped, versioned and expires with the actor",async ()=>
+        {
+            await using var h=new Host(new(){AutoAssign=false});
+            int gen=await Open(h);
+            Check(await Act(h,gen,new(PanelAction.Presence,Visible:true,Page:"settings",Notice:h.Manager.ReadPanel().Revision))=="OK");
+            var view=h.Manager.ReadPanel().Groups!;
+            Check(view.PreviewVersion==1);
+            var actor=h.B.Actor;
+            var cmd=new PanelCommand(PanelAction.Grant,actor.Id,actor.Access.Version,
+                Selection:new(null,[new("observe",Seconds:1)]),GroupVersion:view.Document.Revision);
+            Check(await Act(h,gen,cmd)=="OK");
+            int version=actor.Access.Version;
+            var next=GroupEdits.Move(view.Document,["read.gui.theme"],"observe");
+            var preview=new PanelCommand(PanelAction.PreviewGroups,Groups:next);
+            var result=await h.Manager.PanelActionAsync(gen,70,preview,default);
+            var impact=result.Projection!.Single();
+            Check(result.Code=="OK" && impact.Actor==actor.Id && impact.Version==version &&
+                impact.Optional.Single().Key=="read.gui.theme" && impact.Optional.Single().Until==actor.Items.First().Until &&
+                !actor.HasItem("read.gui.theme",h.Time.Now) && actor.Access.Version==version);
+            Check(await Act(h,gen,preview with {Groups=next with {Revision=12}})=="GROUPS_CHANGED");
+            Check(await Act(h,gen,preview with {Expand=[new(actor.Id,version)]})=="INVALID_PARAMS");
+            await h.Tick(1200);
+            Check(actor.Access.Version!=version && (await h.Manager.PanelActionAsync(gen,70,preview,default)).Projection!.Length==0);
+            Check(await Act(h,gen,new(PanelAction.Unassign,actor.Id,version))=="ACCESS_CHANGED");
+            Check(await Act(h,gen,new(PanelAction.Emergency))=="OK" && await Act(h,gen,preview)=="STOPPED");
+        });
         Test("panel observations do not start worker, extend a binding or prevent standby",async ()=>
         {
             await using var h=new Host(new(){IdleSeconds=2,ExecutorIdleSeconds=2});

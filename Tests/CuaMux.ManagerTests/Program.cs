@@ -28,6 +28,11 @@ internal static partial class Suite
 
     public static async Task<int> Main(string[] args)
     {
+        if(args is ["--qt-fixture",var output])
+        {
+            ExportPanelFixture(output);
+            return 0;
+        }
         if(args is ["--example"])
         {
             Console.Write(CuaMux.Manager.SettingsStore.Document(new(),example:true));

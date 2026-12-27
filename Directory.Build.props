@@ -8,5 +8,8 @@
     <IsPackable>false</IsPackable>
     <ArtifactsPath>$(MSBuildThisFileDirectory)Results</ArtifactsPath>
     <UseArtifactsOutput>true</UseArtifactsOutput>
+    <!-- The active panel is installed as a complete edition by Scripts/Build.ps1.
+         A .NET build alone must never replace it or mix managed and Qt files. -->
+    <ArtifactsProjectName Condition="'$(MSBuildProjectName)' == 'CuaMux.Panel'">CuaMux.Panel.WinForms</ArtifactsProjectName>
   </PropertyGroup>
 </Project>

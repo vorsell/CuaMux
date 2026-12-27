@@ -40,11 +40,8 @@ try {
     # Simulate the handoff with the same startup gate and the same fixed client image.
     # No panel is installed in this copy, so a GUI or human decision cannot be triggered.
     $client = Join-Path $copy 'Results/bin/CuaMux.Client/release'
-    $checks = Join-Path $root 'Results/bin/CuaMux.PanelTests/release'
-    foreach ($name in 'CuaMux.PanelTests.dll','CuaMux.PanelTests.runtimeconfig.json','CuaMux.PanelTests.deps.json','CuaMux.Panel.dll','CuaMux.Panel.Core.dll') {
-        Copy-Item -LiteralPath (Join-Path $checks $name) -Destination $client
-    }
-    dotnet (Join-Path $client 'CuaMux.PanelTests.dll') --test-handoff
+    . (Join-Path $PSScriptRoot 'Panel.Install.ps1')
+    Invoke-WinFormsTestHandoff -Root $root -Client $client
     $code = $LASTEXITCODE
     $reopened = & $entry status -Owner observer
     $online = $reopened.online

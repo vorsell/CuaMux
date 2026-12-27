@@ -3,21 +3,11 @@
 param([switch]$AllowIsolatedTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-function Assert-CuaMuxBuildIdle {
-    $running = Get-CimInstance Win32_Process -Filter "Name LIKE 'CuaMux%' OR Name = 'dotnet.exe'" -ErrorAction Stop |
-        Where-Object { $_.Name -like 'CuaMux*' -or $_.CommandLine -match 'CuaMux\.(CoreTests|ProtocolTests|ManagerTests|ExecutorTests|PanelTests|Panel|Broker|Client|MockExecutor|Executor)' }
-    if ($AllowIsolatedTests) {
-        $prefix = [IO.Path]::GetFullPath((Join-Path $root 'Results/DesktopTests')) + '\'
-        $running = $running | Where-Object {
-            !$_.ExecutablePath -or !$_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)
-        }
-    }
-    if ($running) { throw "Active CuaMux processes: $($running.ProcessId -join ', ')" }
-}
+. (Join-Path $PSScriptRoot 'Build.Guard.ps1')
 Push-Location -LiteralPath $root
 $previous = @{}
 try {
-    Assert-CuaMuxBuildIdle
+    Assert-CuaMuxBuildIdle -Root $root -AllowIsolatedTests:$AllowIsolatedTests
     $offline = Join-Path $root 'Results/OfflineFeed'
     [void][IO.Directory]::CreateDirectory($offline)
     if (Get-ChildItem -LiteralPath $offline -Force) { throw 'OfflineFeed must be empty' }
@@ -37,7 +27,7 @@ try {
         if ($LASTEXITCODE) { throw "$suite failed" }
     }
     & (Join-Path $PSScriptRoot 'Test-Client.ps1') | Tee-Object -FilePath $report -Append
-    Assert-CuaMuxBuildIdle
+    Assert-CuaMuxBuildIdle -Root $root -AllowIsolatedTests:$AllowIsolatedTests
     'PASS build outputs are idle' | Tee-Object -FilePath $report -Append
 } finally {
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key,$previous[$key]) }

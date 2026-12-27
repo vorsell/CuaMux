@@ -24,7 +24,7 @@ internal sealed class PermissionGroups
     public GroupDocument Current {get;private set;}
     private readonly string? path;
     private readonly SettingsStore? storage;
-    public PanelGroups View=>new(Current,Defaults(),Catalog);
+    public PanelGroups View=>new(Current,Defaults(),Catalog,PreviewVersion:1);
 
     internal PermissionGroups(SettingsStore? store)
     {

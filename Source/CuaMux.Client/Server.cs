@@ -39,7 +39,7 @@ internal sealed class Server : IDisposable
         var clients = new List<Task>();
         if (replacement || reopen) state.OpenAfterRestart(reopen);
         if (!backend.Simulated) state.Desktop(!desktop.InputAccessible());
-        var panel=new PanelHost(state,id).RunAsync(lifetime.Token);
+        var panel=new PanelHost(state,id,()=>new LocalPipes(),PanelLauncher.Start).RunAsync(lifetime.Token);
         var tick = MonitorAsync(state, desktop, !backend.Simulated, lifetime.Token);
         try
         {

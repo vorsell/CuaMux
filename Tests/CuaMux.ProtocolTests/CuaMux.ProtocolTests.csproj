@@ -9,5 +9,7 @@
     <ProjectReference Include="../CuaMux.MockExecutor/CuaMux.MockExecutor.csproj" />
     <None Include="../../Protocol/Examples/*.json" Link="Examples/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../Protocol/PanelSchema.json" Link="Examples/PanelSchema.json"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

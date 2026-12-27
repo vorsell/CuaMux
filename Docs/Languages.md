@@ -6,7 +6,7 @@
 
 1. 以 [En.json](../Source/CuaMux.Panel/Languages/En.json) 为字段清单，在 [Languages](../Source/CuaMux.Panel/Languages/) 下新建 `fr-CA.json`。也可以新建 `fr-CA/`，把文案分到 `Common.json`、`Settings.json` 等文件。一个语言代码只用一种布局。只扫描一层子目录。
 2. 每份文件使用 UTF-8 JSON 对象。整个语言包只写一次 `"languageName": "Français (Canada)"`，这是下拉框显示的名字。保留字段名的大小写、非空字符串和 `{0}`、`{1}` 等占位符。占位符可以换序。
-3. 在项目根目录用 PowerShell 7 运行 [检查脚本](../Scripts/Test-Languages.ps1)。脚本使用面板的解析器，无需构建或启动面板。
+3. 在项目根目录用 PowerShell 7 运行 [检查脚本](../Scripts/Test-Languages.ps1)。脚本使用 .NET 语言包解析器，无需构建或启动面板。
 
 ```powershell
 ./Scripts/Test-Languages.ps1
@@ -23,7 +23,7 @@
 
 1. Use [En.json](../Source/CuaMux.Panel/Languages/En.json) as the key list. Add either `fr-CA.json` or a folder such as `fr-CA/` with files such as `Common.json` and `Settings.json` under [Languages](../Source/CuaMux.Panel/Languages/). Use one layout per language. The panel scans only the first level of subfolders.
 2. Use UTF-8 JSON objects. Set `"languageName": "Français (Canada)"` once across the pack for the menu label. Preserve key casing and provide nonempty strings. Keep all placeholders such as `{0}` and `{1}`. You can reorder them.
-3. Run `./Scripts/Test-Languages.ps1` from the repository root in PowerShell 7. The script uses the panel parser and requires no build. Use `-Path` to check another directory containing all packs.
+3. Run `./Scripts/Test-Languages.ps1` from the repository root in PowerShell 7. The script uses the .NET language pack parser and requires no build. Use `-Path` to check another directory containing all packs.
 4. A build copies the files into `Languages` beside the panel executable. To try a translation directly, place it there, restart the panel and choose the language under Appearance. Include that directory when distributing the panel.
 
 The filename or folder name supplies the case-insensitive `gui.language` code, such as `zh`, `en` or `fr-ca`. The menu shows this code when `languageName` is missing. For each string the panel tries **the selected language → English → the key itself**. Empty values and mismatched placeholders fall back individually.

@@ -8,15 +8,16 @@
 
 ### 从源码开始
 
-安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell 7。退出正在运行的 CuaMux 实例，在仓库根目录打开普通权限的 PowerShell 7，构建 Release、运行离线检查并查看命令。
+安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 PowerShell 7。Windows 默认面板使用 [Qt 6 Widgets](https://www.qt.io/download-qt-installer-oss)，需要 Qt 6.9 以上的 MSVC x64 开发包、MSVC、Windows SDK、CMake 和 Ninja。已测 Qt 6.12.1。关闭旧实例，在仓库根目录的普通权限 x64 开发者 PowerShell 7 中运行以下命令。将示例路径替换为 Qt 安装目录。
 
 ```powershell
-./Scripts/Test-Offline.ps1
+./Scripts/Build.ps1 -QtRoot 'C:/Qt/6.12.1/msvc2022_64'
 Import-Module ./Scripts/Cu.psm1
 Invoke-CuaMux version
 Invoke-CuaMux help
 ```
 
+- **构建与回退**　脚本先运行离线检查。已有 `Qt6_ROOT` 时可省略路径。只用 .NET 构建旧面板可执行 `./Scripts/Build.ps1 -Panel WinForms`。参见[面板切换](Docs/Cn/Operations.md#切换面板)。
 - **试用模拟窗口**　构建输出在 `Results/bin/`。默认使用模拟执行端，无需 Node.js 或 Driver。用[离线示例](Protocol/Examples/README.md#客户端离线示例)体验绑定、读取控件和释放会话。
 - **操作真实窗口**　按 [Driver 指南](Docs/Driver.md#中文)配置 **TryCua Driver 0.76.8**。在[首次运行](Docs/Cn/Usage.md#首次运行)中确认 `simulated=False` 和 `driverReady=True`，再绑定空白测试窗口。
 
@@ -30,7 +31,7 @@ Invoke-CuaMux help
 
 以下方向尚未排期。
 
-- **更多操作系统**　先验证 Linux 和 macOS 的窗口、辅助功能和输入能力，再评估跨平台面板。
+- **更多操作系统**　分别验证 Linux 和 macOS 上的 Qt 面板、本机后台连接和桌面控制。
 - **更多 AI 平台**　探索向 Codex、Claude Code 等平台的指定对话推送审批请求，支持断线后继续处理。
 - **审批 API**　允许受信任的外部审核方在授权范围内查询、批准或拒绝申请，保留人工接管、撤权和审计。
 - **远程会话**　探索经过身份验证的加密连接，让目标设备的用户随时撤销访问。
@@ -42,15 +43,16 @@ Invoke-CuaMux help
 
 ### Build from source
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and PowerShell 7. Close running CuaMux instances. From the repository root in a non-elevated PowerShell 7 session, build Release, run the offline tests and check the available commands.
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and PowerShell 7. The default Windows panel uses [Qt 6 Widgets](https://www.qt.io/download-qt-installer-oss). Install the Qt 6.9 or newer MSVC x64 kit (tested with 6.12.1), MSVC, the Windows SDK, CMake and Ninja. Close running instances and use an unelevated x64 developer PowerShell 7 session at the repository root. Replace the example Qt path with your kit location.
 
 ```powershell
-./Scripts/Test-Offline.ps1
+./Scripts/Build.ps1 -QtRoot 'C:/Qt/6.12.1/msvc2022_64'
 Import-Module ./Scripts/Cu.psm1
 Invoke-CuaMux version
 Invoke-CuaMux help
 ```
 
+- **Build and rollback.** The script runs offline checks first. Omit the path if `Qt6_ROOT` is set. Use `./Scripts/Build.ps1 -Panel WinForms` for the .NET-only fallback. See [switch panels](Docs/En/Operations.md#switch-panels).
 - **Try a simulated window.** Build outputs go to `Results/bin/`. The default mock executor requires neither Node.js nor a desktop driver. Follow the [offline example](Protocol/Examples/README.md#客户端离线示例) to bind a window, inspect controls and release the session.
 - **Control a real window.** Follow the [driver guide](Docs/Driver.md#english) to install **TryCua Driver 0.76.8**. Complete the [first run checks](Docs/En/Usage.md#first-run) and verify `simulated=False` and `driverReady=True` before binding a disposable test window.
 
@@ -64,7 +66,7 @@ For background clicks, `dispatch=sent` confirms delivery only. Check a fresh scr
 
 These directions have no scheduled release dates.
 
-- **More operating systems** — Test windows, accessibility and input on Linux and macOS before choosing a cross-platform panel.
+- **More operating systems** — Verify the Qt panel, local Manager connection and desktop control separately on Linux and macOS.
 - **AI integrations** — Route approval requests to specific conversations in clients such as Codex and Claude Code, with recovery after reconnecting.
 - **Approval API** — Let trusted reviewers inspect, approve or deny requests within their assigned scope. Keep user override, revocation and audit records.
 - **Remote sessions** — Explore authenticated, encrypted connections that users on the target device can revoke at any time.

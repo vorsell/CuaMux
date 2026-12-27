@@ -1,0 +1,3 @@
+#pragma once
+// Embedded at configure time. Do not load a schema from the working directory.
+inline constexpr char panelSchema[] = R"schema(@PANEL_SCHEMA@)schema";
