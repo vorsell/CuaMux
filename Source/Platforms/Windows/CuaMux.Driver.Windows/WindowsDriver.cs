@@ -9,7 +9,7 @@ namespace CuaMux.Driver;
 // Only the executor selects the native loader and window integration.
 public static class WindowsDriver
 {
-    private const string Hash = "8B00D7E43D37886DBA165BE7B16AC3D6038F3E7E3B29020340C61372D0C83AF7";
+    private const string Hash = "46839334D3EC05076390880EEB686B8B8367695CC53B6AB7804A6ACB8EA3AB96";
     public static DriverSession Open(string file) => new(file,LoadVerified);
     public static DesktopAdapter CreateAdapter(DriverSession session,Privilege privilege)
     {

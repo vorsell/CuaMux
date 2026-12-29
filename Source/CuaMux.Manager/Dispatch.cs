@@ -39,6 +39,7 @@ public sealed partial class Coordinator
             foreach(var op in steps)
             {
                 Protocol.Require(!op.Unsupported,"UNSUPPORTED");
+                worker.ValidateStep(op);
                 Protocol.Require(op.Action!=ActionKind.Click || op.Coordinate || op.Element!=null,"REFERENCE_REQUIRED");
                 if(op.Frame=="latest") Protocol.Require(captured,"STALE_REFERENCE");
                 else

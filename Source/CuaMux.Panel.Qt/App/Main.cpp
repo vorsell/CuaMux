@@ -1,5 +1,9 @@
 #include "PanelWindow.h"
+#if defined(Q_OS_LINUX)
+#include "Platforms/Linux/LinuxLink.h"
+#else
 #include "Platforms/Windows/WindowsLink.h"
+#endif
 #include <QApplication>
 #include <QTimer>
 #include <QSemaphore>
@@ -12,7 +16,11 @@ int main(int argc, char** argv)
     if (argc != 2 || QByteArrayView(argv[1]) != "--panel") return 2;
     try {
         // No UI or public command mode before verifying the Manager and its generation.
+#if defined(Q_OS_LINUX)
+        Connection connection(connectLinuxPanel());
+#else
         Connection connection(connectWindowsPanel());
+#endif
         QApplication app(argc, argv);
         app.setQuitOnLastWindowClosed(false);
         // Bound only the stream of full state frames. Receipts and stop commands

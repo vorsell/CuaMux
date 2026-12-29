@@ -10,9 +10,9 @@ internal sealed partial class CounterWindow : Form
     private readonly Button count=new(){Name="FixtureCount",Text="Fixture Count",AccessibleName="Fixture Count",Location=new(30,50),Size=new(180,48)};
     private readonly EventPanel surface=new(){AccessibleName="Mouse area",Location=new(30,190),Size=new(430,110),BackColor=Color.SeaGreen};
     private readonly string path;
-    private int hitX,hitY;
+    private int hitX,hitY,firstRow,otherRow;
     private bool clientEdges;
-    private int clicks,down,up,wheel,press,release,move,activations,modifier;
+    private int clicks,down,up,wheel,wheelDelta,press,release,move,ctrlMoves,activations,modifier;
     private long started,dragMs,releasedTick,lastClickTick;
     private int hotDown,hotUp,hotCtrl;
     private readonly bool interactive;
@@ -38,7 +38,7 @@ internal sealed partial class CounterWindow : Form
         base.WndProc(ref m);
     }
 
-    public CounterWindow(string tag,bool foreground,bool large=false,bool observe=false)
+    public CounterWindow(string tag,bool foreground,bool large=false,bool observe=false,bool list=false)
     {
         interactive=foreground;
         path=Path.Combine(AppContext.BaseDirectory,tag+".json");
@@ -57,6 +57,26 @@ internal sealed partial class CounterWindow : Form
                 if(observeSession) WTSUnRegisterSessionNotification(Handle);
                 observeSession=false;
             };
+        }
+        if(list)
+        {
+            var items=new ListBox {Name="FixtureList",AccessibleName="Fixture List",Location=new(350,40),Size=new(140,130)};
+            var other=new ListBox {Name="AnotherList",AccessibleName="Another List",Location=new(216,40),Size=new(120,80)};
+            for(int i=0;i<45;i++)
+            {
+                items.Items.Add($"Row {i}");
+                other.Items.Add($"Other {i}");
+            }
+            Controls.AddRange([items,other]);
+            var sample=new System.Windows.Forms.Timer{Interval=40};
+            sample.Tick+=(_,_)=>{
+                if(items.TopIndex==firstRow && other.TopIndex==otherRow) return;
+                otherRow=other.TopIndex;
+                firstRow=items.TopIndex;
+                Record();
+            };
+            Disposed+=(_,_)=>sample.Dispose();
+            sample.Start();
         }
         if(large)
         {
@@ -86,9 +106,13 @@ internal sealed partial class CounterWindow : Form
             if(field.Text=="MuxValue" && !Controls.ContainsKey("FixtureReady")) ready.Start();
             Record();
         };
-        MouseWheel+=(_,_)=>{wheel++;Record();};
+        MouseWheel+=(_,e)=>{wheel++;wheelDelta+=e.Delta;Record();};
         surface.MouseDown+=(_,e)=>{var p=surface.PointToScreen(e.Location); hitX=p.X-Left; hitY=p.Y-Top; press++;started=Environment.TickCount64;Record();};
-        surface.MouseMove+=(_,e)=>{if(press>release)move++;};
+        surface.MouseMove+=(_,e)=>{
+            if(press<=release) return;
+            move++;
+            if(ModifierKeys.HasFlag(Keys.Control)) ctrlMoves++;
+        };
         surface.MouseHover+=(_,_)=>Record();
         surface.MouseUp+=(_,_)=>{release++;releasedTick=Environment.TickCount64;dragMs=releasedTick-started;Record();};
         Activated+=(_,_)=>{activations++;Record();};
@@ -111,7 +135,7 @@ internal sealed partial class CounterWindow : Form
         var monitor=Screen.AllScreens.OrderBy(s=>s.Primary).ThenBy(s=>s.Bounds.X).First();
         int edgeX=monitor.Bounds.Left-(monitor.Bounds.Left==SystemInformation.VirtualScreen.Left?65:0);
         int edgeY=monitor.Bounds.Top+70;
-        var row=new {observeSession,sessionLockAt,sessionUnlockAt,hitX,hitY,clientEdges,edgeX,edgeY,secondary=!monitor.Primary,DeviceDpi,surface.Doubles,surface.Moves,surface.CtrlKey,surface.CtrlFlag,surface.Hover,clicks,down,up,wheel,press,release,move,dragMs,activations,modifier,
+        var row=new {firstRow,otherRow,observeSession,sessionLockAt,sessionUnlockAt,hitX,hitY,clientEdges,edgeX,edgeY,secondary=!monitor.Primary,DeviceDpi,surface.Doubles,surface.Moves,surface.CtrlKey,surface.CtrlFlag,surface.Hover,clicks,down,up,wheel,wheelDelta,press,release,move,ctrlMoves,dragMs,activations,modifier,
             hotDown,hotUp,hotCtrl,started,releasedTick,lastClickTick,
             match=field.Text=="MuxTest",value=field.Text=="MuxValue",x=origin.X-Left,y=origin.Y-Top};
         File.WriteAllText(path+".tmp",JsonSerializer.Serialize(row));

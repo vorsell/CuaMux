@@ -10,6 +10,9 @@ internal abstract record Identity(long DriverId, int Pid)
 internal sealed record Target(Identity Key, WindowInfo Info);
 internal readonly record struct ScreenPoint(int X,int Y);
 
+// Platforms whose native client coordinates match Driver set_window_frame.
+internal interface IDriverGeometry { }
+
 internal interface IWindowSystem : IDisposable
 {
     Target? Inspect(long driverId, int pid, string app, string id);

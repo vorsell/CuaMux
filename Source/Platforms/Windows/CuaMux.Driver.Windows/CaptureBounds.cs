@@ -23,7 +23,7 @@ internal static class CaptureBounds
         return x>=0 && y>=0 && x+width<=window.Width && y+height<=window.Height ?
             new(x,y,width,height) : null;
     }
-    // Driver 0.76.8 maps every window pixel through capture::window_capture_origin,
+    // The Windows driver maps window pixels through capture::window_capture_origin,
     // even without get_window_state. Derive that origin without taking a screenshot.
     internal static Bounds DriverArea(Bounds window,Bounds? visible)
     {

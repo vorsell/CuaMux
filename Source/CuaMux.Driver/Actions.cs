@@ -76,6 +76,7 @@ internal static class Actions
             else { args["x"]=a.X; args["y"]=a.Y; }
         }
         if(op.Button!=null) args["button"]=op.Button;
+        if(op.Action==ActionKind.DoubleClick) args["count"]=2;
         if(op.Action==ActionKind.Click && !op.Coordinate && op.Element==null)
             throw new DriverError(Failure.StaleReference);
         // The native mouse schema uses singular "modifier". press_key uses "modifiers".
@@ -87,11 +88,13 @@ internal static class Actions
         }
         if(op.Action==ActionKind.Type) args["text"]=op.Text!;
         if(op.Action==ActionKind.SetValue) args["value"]=op.Text!;
-        if(op.Action==ActionKind.Scroll) { args["direction"]=op.Direction!; args["amount"]=op.Amount??3; }
+        if(op.Action==ActionKind.ScrollControl && op.Element==null)
+            throw new DriverError(Failure.StaleReference);
+        if(op.Action is ActionKind.Scroll or ActionKind.ScrollControl) { args["direction"]=op.Direction!; args["amount"]=op.Amount??3; }
         string name=op.Action switch
         {
-            ActionKind.Click=>"click", ActionKind.DoubleClick=>"double_click", ActionKind.SetValue=>"set_value", ActionKind.Press=>"press_key",
-            ActionKind.Type=>"type_text", ActionKind.Drag=>"drag", ActionKind.Scroll=>"scroll",
+            ActionKind.Click or ActionKind.DoubleClick=>"click", ActionKind.SetValue=>"set_value", ActionKind.Press=>"press_key",
+            ActionKind.Type=>"type_text", ActionKind.Drag=>"drag", ActionKind.Scroll or ActionKind.ScrollControl=>"scroll",
             _=>throw new DriverError(Failure.Unsupported)
         };
         return new(name,args);

@@ -83,7 +83,7 @@ cu gui exit             # 仅退出面板
 
 首次使用请按 [Windows Driver 下载与校验](../../Docs/Driver.md#中文) 配置 DLL，用 `cu wake` 验证加载结果。
 
-Windows x64 支持按需启动独立执行端。只在需要访问真实桌面时，为本机 `Config/Manager.local.json` 设置 `desktop.library`，值为经过校验的 Driver 0.76.8 Windows x64 版 `cua_driver_sdk.dll` 的绝对路径。未配置时使用模拟端。路径变化需要重新启动 Manager，真实端加载失败会报告错误。请先确认没有其他会话在用同一实例。
+Windows x64 支持按需启动独立执行端。只在需要访问真实桌面时，为本机 `Config/Manager.local.json` 设置 `desktop.library`，值为经过校验的 Driver 0.87.0 Windows x64 版 `cua_driver_sdk.dll` 的绝对路径。未配置时使用模拟端。路径变化需要重新启动 Manager，真实端加载失败会报告错误。请先确认没有其他会话在用同一实例。
 
 以下操作只枚举和读取。`windows` 的 `id` 是临时标识。选择目标时核对标题、PID 和权限，避免用模糊标题直接投递输入。
 
@@ -203,7 +203,7 @@ Logs default to an instance folder under `Logs/`. Screenshots saved with `cu sho
 
 Follow the [Windows driver guide](../../Docs/Driver.md#english) to download and verify the DLL, then check the executor with `cu wake`.
 
-The default installation uses synthetic windows. To opt into real desktop actions on Windows x64, set `desktop.library` in `Config/Manager.local.json` to the absolute path of the verified Driver 0.76.8 Windows x64 DLL, `cua_driver_sdk.dll`. Restart the Manager after changing the library. A failed native startup never silently selects the mock.
+The default installation uses synthetic windows. To opt into real desktop actions on Windows x64, set `desktop.library` in `Config/Manager.local.json` to the absolute path of the verified Driver 0.87.0 Windows x64 DLL, `cua_driver_sdk.dll`. Restart the Manager after changing the library. A failed native startup never silently selects the mock.
 
 Run `cu windows`, check the PID and privilege, then use `cu acquire <id>`. The client receives opaque references. Use `cu tree` for a new tree, `cu find` for search, `cu snapshot -Id <id>` for cached reads and `cu diff -Against <id>` for comparisons. `cu shot` returns an in-memory image. `-Save` optionally takes a file path. Cropped coordinates refer to the returned image. See [frame clicks](ClientFrame.json) and [internal element operations](DesktopStep.json).
 

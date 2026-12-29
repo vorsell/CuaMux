@@ -9,7 +9,7 @@ public static class AdapterPolicy
     extension(ClientStep step)
     {
         public bool Unsupported =>
-            step.Action is ActionKind.ScrollControl or ActionKind.KeyDown or ActionKind.KeyUp
+            step.Action is ActionKind.KeyDown or ActionKind.KeyUp
                 or ActionKind.MouseDown or ActionKind.MouseUp
             || step.Action==ActionKind.MovePointer && !step.Foreground
             || step.Action==ActionKind.DoubleClick && step.Modifiers!=null

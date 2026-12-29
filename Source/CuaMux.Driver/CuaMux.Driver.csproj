@@ -2,6 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../CuaMux.Platform/CuaMux.Platform.csproj" />
     <InternalsVisibleTo Include="CuaMux.Driver.Windows" />
+    <InternalsVisibleTo Include="CuaMux.Driver.Linux" />
     <InternalsVisibleTo Include="CuaMux.CoreTests" />
     <ProjectReference Include="../CuaMux.Transport/CuaMux.Transport.csproj" />
     <InternalsVisibleTo Include="CuaMux.ExecutorTests" />

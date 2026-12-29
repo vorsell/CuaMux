@@ -17,8 +17,7 @@ internal sealed class WindowsDesktopTools : IWindowSystem
         Images.Read(source,window,step,(nint)driverId);
     public Support SupportFor(ActionKind kind) => kind switch
     {
-        ActionKind.KeyDown or ActionKind.KeyUp or ActionKind.MouseDown or ActionKind.MouseUp
-            or ActionKind.ScrollControl => Support.Unsupported,
+        ActionKind.KeyDown or ActionKind.KeyUp or ActionKind.MouseDown or ActionKind.MouseUp => Support.Unsupported,
         _ => Support.Supported
     };
     public void Dispose()=>events.Dispose();

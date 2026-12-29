@@ -36,7 +36,9 @@ if ($pic.frameActionable) {
 }
 ```
 
-The default loose mode allows direct input in four spaces. `cu click -Space client -X 80 -Y 60` measures from the client area, excluding title bar and borders. `window` starts at the outer window origin. `screen` uses physical virtual desktop pixels, including negative values on secondary displays. `normalized` maps 0–1 to the first and last window pixels. Omitting a frame takes no extra screenshot. The default space `screenshot` always requires `-Frame` and starts at the top left of the returned image.
+In the default loose mode, four coordinate spaces allow you to omit `-Frame`. `cu click -Space client -X 80 -Y 60` measures from the client area, excluding title bar and borders. `window` starts at the outer window origin. `screen` uses physical virtual desktop pixels, including negative values on secondary displays. `normalized` maps 0–1 to the first and last window pixels. Omitting a frame takes no extra screenshot. The default space `screenshot` always requires `-Frame` and starts at the top left of the returned image.
+
+**Before the first background coordinate action on a new window**, run `cu shot` in the same session. A cropped capture also works. With Windows Driver 0.87.0, clicks, double clicks and drags in `client` coordinates returned [`ScreenshotContextMissing`](Results.md#missing-screenshot-context) on a fresh window, even after `cu tree`. All three worked without `-Frame` after a capture. Check the target state before retrying a failed action to avoid duplicate input. See [known limitations](Limitations.md).
 
 Use `input.frameMode` in Settings → Actions. `strict` requires a frame for all coordinate actions. `custom` controls each of the four direct spaces. Every mode rejects an explicitly supplied stale frame. `cu shot -FrameMaxAgeSeconds 15` sets a per-image age limit, overriding `input.frameMaxAgeSeconds`. Zero disables age expiry.
 
@@ -47,6 +49,7 @@ A new capture replaces this binding's previous frame. A write to the same window
 | Click or double-click | `cu click -Frame $f -X 80 -Y 60 -Button right` accepts `left`, `middle` or `right`. `cu doubleClick -Frame $f -X 80 -Y 60` sends one left double-click. The only modified click is a foreground coordinate left click with `-Modifiers ctrl` |
 | Move or drag | `cu movePointer -Foreground -Frame $f -X 80 -Y 60` is foreground only. `cu drag -Frame $f -X 80 -Y 60 -ToX 160 -ToY 60 -DurationMs 500` uses the same space for both points and accepts 0–10000 ms |
 | Scroll | `cu scroll -Foreground -Frame $f -X 80 -Y 60 -Direction down -Amount 3` uses one direction per call, `up`, `down`, `left` or `right`, and 1–50 units |
+| Scroll a control | `cu scrollControl -Snapshot $tree.snapshot -Element $node.id -Direction down -Amount 3` targets a current actionable control in the background. Same directions and range as scroll. Defaults to 3 units. Refresh the tree before the next control action |
 | Keyboard | `cu type -Text 'sample'` sends text. `cu press -Key Z -Modifiers ctrl` sends one chord. Modifiers are `ctrl`, `shift`, `alt` and `win`. Key names use letters, digits and underscores. Driver support depends on the key |
 
 Use a freshly checked `frame.id` for `$f` in each example. Check the actual outcome. `dispatch=sent` only confirms dispatch.

@@ -1,12 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <ApplicationIcon>../CuaMux.Panel/Assets/Icons/Idle.ico</ApplicationIcon>
+    <ApplicationIcon Condition="!$([MSBuild]::IsOSPlatform('Linux'))">../CuaMux.Panel/Assets/Icons/Idle.ico</ApplicationIcon>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <ProjectReference Include="../Platforms/Linux/CuaMux.Platform.Linux/CuaMux.Platform.Linux.csproj" />
+    <Compile Remove="Platform.cs;Windows/**/*.cs;Server.cs;SoundQueue.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">
     <ProjectReference Include="../Platforms/Windows/CuaMux.Platform.Windows/CuaMux.Platform.Windows.csproj" />
+    <Compile Remove="Linux/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../CuaMux.Manager/CuaMux.Manager.csproj" />
-    <EmbeddedResource Include="Assets/Audio/*.wav" LogicalName="Audio.%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="!$([MSBuild]::IsOSPlatform('Linux'))" Include="Assets/Audio/*.wav" LogicalName="Audio.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="CuaMux.PanelTests" />
   </ItemGroup>
 </Project>

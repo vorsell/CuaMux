@@ -21,7 +21,7 @@ public static class Permission
         ActionKind.Minimize or ActionKind.Restore or ActionKind.Maximize or ActionKind.Close
             or ActionKind.Resize or ActionKind.Move => Ability.Window,
         ActionKind.Type or ActionKind.Click or ActionKind.Press or ActionKind.SetValue
-            or ActionKind.Drag or ActionKind.Scroll or ActionKind.MovePointer or ActionKind.DoubleClick => Ability.Input,
+            or ActionKind.Drag or ActionKind.Scroll or ActionKind.ScrollControl or ActionKind.MovePointer or ActionKind.DoubleClick => Ability.Input,
         _ => throw new ProtocolException("UNSUPPORTED")
     };
 }

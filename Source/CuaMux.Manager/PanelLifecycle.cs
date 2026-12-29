@@ -89,7 +89,7 @@ internal sealed class PanelLifecycle(GuiSettings config)
         if(reason!=null && generation==Generation && Wanted)
         {
             error=reason;
-            if(reason=="PANEL_MISSING" || restarts>=limit) exhausted=true;
+            if(reason is "PANEL_MISSING" or "DISPLAY_REQUIRED" || restarts>=limit) exhausted=true;
             else restarts++;
         }
         Signal();

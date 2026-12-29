@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (!(Test-Path -LiteralPath $Library -PathType Leaf) -or
-    (Get-FileHash -LiteralPath $Library -Algorithm SHA256).Hash -ne '8B00D7E43D37886DBA165BE7B16AC3D6038F3E7E3B29020340C61372D0C83AF7') { throw 'Unexpected driver' }
+    (Get-FileHash -LiteralPath $Library -Algorithm SHA256).Hash -ne '46839334D3EC05076390880EEB686B8B8367695CC53B6AB7804A6ACB8EA3AB96') { throw 'Unexpected driver' }
 $root=Split-Path -Parent $PSScriptRoot
 $test=Join-Path $root ('Results/DesktopTests/'+[guid]::NewGuid().ToString('N'))
 foreach ($dir in 'Scripts','Config') { [void][IO.Directory]::CreateDirectory((Join-Path $test $dir)) }

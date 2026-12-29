@@ -18,16 +18,28 @@ internal static partial class Suite
             Application.Run(new ThumbnailWindow(thumbnailTag));
             return 0;
         }
-        if(args is ["--fixture" or "--foreground" or "--large" or "--interruption",var tag] && Guid.TryParseExact(tag,"N",out _))
+        if(args is ["--fixture" or "--foreground" or "--trial-front" or "--large" or "--list" or "--interruption",var tag] && Guid.TryParseExact(tag,"N",out _))
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            Application.Run(new CounterWindow(tag,args[0]=="--foreground",args[0]=="--large",args[0]=="--interruption"));
+            using var fixture=new CounterWindow(tag,args[0]=="--foreground",args[0]=="--large",args[0]=="--interruption",args[0]=="--list");
+            if(args[0]=="--trial-front") fixture.PromptForTrial();
+            Application.Run(fixture);
             return 0;
         }
-        if(args is ["--measure-mouse",var library,var mode] && mode is "foreground" or "background")
+        if(args is ["--measure-mouse",var library,var mode] && mode is "foreground" or "background" or "extended-front" or "extended-back")
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             return CounterWindow.Measure(library,mode).GetAwaiter().GetResult();
+        }
+        if(args is ["--measure-overlay"])
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            return InputProbe.MeasureOverlay();
+        }
+        if(args is ["--input-fixture"] or ["--measure-input",_])
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            return args.Length==1 ? InputProbe.Fixture() : InputProbe.Measure(args[1]).GetAwaiter().GetResult();
         }
         if(args is ["--since-fixture"])
         {
@@ -58,6 +70,15 @@ internal static partial class Suite
         var left=new CuaMux.Manager.Binding(a,"w","g",0,90);
         var right=new CuaMux.Manager.Binding(b,"w","g",0,90);
         var click=new ClientStep(ActionKind.Click,Snapshot:"snap",Element:"b");
+        Test("Windows lab pointer paints only inside the enabled sprite",()=>
+        {
+            using var sprite=new Bitmap(24,28);
+            using(var g=Graphics.FromImage(sprite)) WindowsTrialAdapter.PaintPointer(g,false);
+            Check(sprite.GetPixel(6,10).A==0);
+            using(var g=Graphics.FromImage(sprite)) WindowsTrialAdapter.PaintPointer(g,true);
+            Check(sprite.GetPixel(6,10).ToArgb()==Color.RoyalBlue.ToArgb() &&
+                  sprite.GetPixel(23,27).A==0 && sprite.GetPixel(0,0).A==0);
+        });
         Test("driver missing and invalid binary fail before load",()=>
         {
             Reject(()=>WindowsDriver.Open(Path.Combine(AppContext.BaseDirectory,"Absent.dll")));
@@ -219,10 +240,13 @@ internal static partial class Suite
             twice.Validate();
             Check(!twice.Unsupported && (twice with {Modifiers=["ctrl"]}).Unsupported);
             var call=Actions.Map(target,twice,null,region);
-            Check(call.Name=="double_click" && !call.Args.ContainsKey("count"));
+            Check(call.Name=="click" && call.Args["count"] is 2 && call.Args["delivery_mode"] is "background");
+            var front=Actions.Map(target,twice with {Foreground=true},null,region);
+            Check(front.Name=="click" && front.Args["count"] is 2 && front.Args["delivery_mode"] is "foreground");
             var modified=twice with {Action=ActionKind.Click,Foreground=true,Modifiers=["ctrl"]};
             modified.Validate();
-            Check(Actions.Map(target,modified,null,region).Args.ContainsKey("modifier"));
+            var single=Actions.Map(target,modified,null,region);
+            Check(single.Name=="click" && single.Args.ContainsKey("modifier") && !single.Args.ContainsKey("count"));
             Reject(()=>Actions.Map(target,modified with {Foreground=false},null,region));
             Reject(()=>Actions.Map(target,modified with {Modifiers=["win"]},null,region));
         });
@@ -338,6 +362,39 @@ internal static partial class Suite
             Reject(()=>Actions.Map(target,new(ActionKind.ScrollControl),native,null));
             Check(Actions.Map(target,click with {Action=ActionKind.SetValue,Text="changed"},native,null).Name=="set_value");
             Check(DriverSession.Classify("background_unavailable")==Failure.BackgroundUnavailable);
+            Check(DriverSession.Classify("facility_unavailable")==Failure.Unsupported);
+        });
+        Test("control scroll requires fresh element, input grant and background mode",()=>
+        {
+            var op=click with {Action=ActionKind.ScrollControl,Direction="down"};
+            op.Validate();
+            Check(!op.Unsupported && !op.Coordinate && op.Writes && Permission.Required(op.Action)==Ability.Input);
+            var call=Actions.Map(target,op,native,null);
+            Check(call.Name=="scroll" && call.Args["element_token"].Equals("local-token") &&
+                !call.Args.ContainsKey("x") && call.Args["delivery_mode"].Equals("background") &&
+                call.Args["direction"].Equals("down") && (int)call.Args["amount"]==3);
+            Reject(()=>(op with { Foreground=true }).Validate());
+            Reject(()=>(op with { Element=null,Snapshot=null }).Validate());
+            Reject(()=>(op with { Direction="next" }).Validate());
+            Reject(()=>(op with { Amount=51 }).Validate());
+            Reject(()=>(op with { X=3,Y=5 }).Validate());
+            Reject(()=>Actions.Map(target,op with { Snapshot="old" },native,null));
+            Reject(()=>Actions.Map(target,op with { Element="missing" },native,null));
+            Reject(()=>Actions.Map(target with { Info=win with { Dpi=96 } },op,native,null));
+        });
+        Test("Windows trial maps only explicit wheel units and Ctrl drag in the requested mode",()=>
+        {
+            var t=target with {Info=win with {Client=new(5,30,1100,700)}};
+            var area=new Bounds(3,0,1194,800);
+            var page=WindowsTrialAdapter.MapTrial(t,area,false,"page");
+            var line=WindowsTrialAdapter.MapTrial(t,area,true,"line");
+            var drag=WindowsTrialAdapter.MapTrial(t,area,true,"ctrl-drag");
+            Check(page.Name=="scroll" && page.Args["by"].Equals("page") &&
+                page.Args["delivery_mode"].Equals("background") && page.Args["amount"].Equals(1));
+            Check(line.Args["by"].Equals("line") && line.Args["delivery_mode"].Equals("foreground"));
+            Check(drag.Name=="drag" && drag.Args["from_x"].Equals(112) && drag.Args["to_x"].Equals(342) &&
+                  drag.Args["modifier"] is string[] data && data is ["ctrl"] && !drag.Args.ContainsKey("modifiers"));
+            Reject(()=>WindowsTrialAdapter.MapTrial(t,area,false,"other"));
         });
         Test("drag durations, modifiers, wheel and no hidden down/up pairs",()=>
         {
@@ -352,6 +409,52 @@ internal static partial class Suite
             Reject(()=>new ClientStep(ActionKind.Scroll,Frame:"frame",X:1,Y:1,Direction:"down",Amount:51).Validate());
             foreach(var op in new[]{ActionKind.KeyDown,ActionKind.KeyUp,ActionKind.MouseDown,ActionKind.MouseUp})
                 Check(new ClientStep(op).Unsupported);
+        });
+        Test("Driver missing screenshot classifications survive the wire and confirm no dispatch",()=>
+        {
+            var request=new Execute(new("instance","g"),0,new("win","g"),
+                [new(StepKind.Desktop,Operation:new(ActionKind.Click,X:5,Y:9,Space:"client"))],3000,Environment.TickCount64+3000);
+            foreach(var (reason,expected) in new[]{
+                ("window_never_read",ScreenshotContextReason.WindowNeverRead),
+                ("no_screenshot",ScreenshotContextReason.NoScreenshot),
+                ("window_resized",ScreenshotContextReason.WindowResized),
+                ("capture_failed",ScreenshotContextReason.CaptureFailed),
+                ("other_session",ScreenshotContextReason.OtherSession),
+                ("ambiguous_window",ScreenshotContextReason.AmbiguousWindow),
+                ("future_reason",ScreenshotContextReason.Unspecified)})
+            {
+                var data=new JsonObject {["code"]="screenshot_context_missing",["effect"]="refused",["reason"]=reason};
+                try
+                {
+                    DriverSession.CheckResult(new JsonObject {["isError"]=true,["structuredContent"]=data});
+                    throw new InvalidOperationException();
+                }
+                catch(DriverError e)
+                {
+                    Check(e.Failure==Failure.ScreenshotContextMissing && !e.Uncertain && e.ScreenshotReason==expected);
+                    var result=ExecutionResult.Interrupted(request,e.Failure,e.Uncertain,e.ScreenshotReason);
+                    var receipt=Wire.Decode<ExecutionResult>(Wire.Encode(result));
+                    receipt.Match(request);
+                    var step=receipt.Steps.Single();
+                    Check(step.ScreenshotReason==expected && step.Dispatch==Dispatch.NotSent && step.Status==StepStatus.Failed);
+                    Reject(()=>(step with {Error=Failure.ExecutionFailed}).Validate());
+                    Reject(()=>(step with {ScreenshotReason=null}).Validate());
+                }
+            }
+        });
+        Test("Unknown effects never become a missing screenshot refusal",()=>
+        {
+            foreach(string code in new[]{"screenshot_context_missing","background_unavailable"})
+            {
+                var reason=new JsonObject{["code"]=code,["effect"]="unverifiable",["reason"]="other_session"};
+                try
+                {
+                    DriverSession.CheckResult(new JsonObject{["isError"]=true,["structuredContent"]=reason});
+                    throw new InvalidOperationException();
+                }
+                catch(DriverError e){ Check(e.ScreenshotReason==null && e.Uncertain); }
+            }
+            DriverSession.CheckResult(new JsonObject{["isError"]=false});
         });
         Test("stop overtakes pending desktop input and uncertain delivery remains unknown",()=>
         {

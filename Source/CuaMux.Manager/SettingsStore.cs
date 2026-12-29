@@ -23,13 +23,19 @@ public static class StoragePaths
 }
 
 // Only the standard host writes this file. A partial JSON document inherits code defaults.
-public sealed class SettingsStore(string root,string endpoint,Func<IOException,bool>? transient=null)
+public sealed class SettingsStore(string root,string endpoint,Func<IOException,bool>? transient=null,
+    Action<Settings>? validateHost=null)
 {
     public string Root { get; }=Path.GetFullPath(root);
     public string FilePath=>Path.Combine(Root,"Config","Manager.local.json");
     public string Logs(Settings settings)=>Path.Combine(StoragePaths.Resolve(Root,settings.LogsDirectory),endpoint);
     public string Screenshots(Settings settings)=>StoragePaths.Resolve(Root,settings.ScreenshotsDirectory);
-    public Settings Load()=>Settings.Load(FilePath);
+    public Settings Load()
+    {
+        var options=Settings.Load(FilePath);
+        validateHost?.Invoke(options);
+        return options;
+    }
 
     internal static string Document(Settings settings,bool example=false)
     {
@@ -66,6 +72,7 @@ public sealed class SettingsStore(string root,string endpoint,Func<IOException,b
 
     internal void Save(Settings expected,Settings next,Action<Action>? commit=null)
     {
+        validateHost?.Invoke(next);
         string document=Document(next);
         string file=FilePath;
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);

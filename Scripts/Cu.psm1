@@ -99,7 +99,7 @@ function cu {
     if ($PSBoundParameters.ContainsKey('IdentityFile')) {
         if (!$IdentityFile -or $Identity -or $Reset -or $ExportTo -or $All -or $Action -notin
             'info','shot','heartbeat','release','tree','snapshot','snapshots','element','find','diff',
-            'click','press','type','setValue','scroll','drag','activate','minimize','maximize','restore',
+            'click','press','type','setValue','scroll','scrollControl','drag','activate','minimize','maximize','restore',
             'moveWindow','resize','close','probe','run','waitFocus','waitPointerInside','waitChange','waitStable',
             'history','tasks','task','result','movePointer','doubleClick','owner','dropSnapshot','clearSnapshots') { throw 'IDENTITY_SCOPE_MISMATCH' }
         $record=Read-CuaMuxIdentity $IdentityFile
@@ -207,8 +207,8 @@ function cu {
         if ($Id) { throw 'DUPLICATE_SNAPSHOT' }
         $command.id=$Snapshot
     }
-    $operations = @('movePointer','doubleClick','click','press','type','setValue','scroll','drag','activate','minimize','maximize','restore',
-        'moveWindow','resize','close','scrollControl','keyDown','keyUp','mouseDown','mouseUp','probe',
+    $operations = @('movePointer','doubleClick','click','press','type','setValue','scroll','scrollControl','drag','activate','minimize','maximize','restore',
+        'moveWindow','resize','close','keyDown','keyUp','mouseDown','mouseUp','probe',
         'waitFocus','waitPointerInside','waitChange','waitStable')
     $operation = $operations | Where-Object { $_ -eq $Action }
     $capture=Get-CuaMuxCapture $PSBoundParameters ($Action -notin 'waitChange','waitStable')

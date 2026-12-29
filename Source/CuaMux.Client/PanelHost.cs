@@ -23,7 +23,8 @@ internal sealed class PanelHost(Coordinator state,string instance,Func<IChildLis
             {
                 var current=state.PanelPlan();
                 if(current.Generation==plan.Generation && current.Wanted)
-                    failure=ex is ProtocolException {Message:"PANEL_MISSING"}?"PANEL_MISSING":"PANEL_DISCONNECTED";
+                    failure=ex is ProtocolException {Message:"PANEL_MISSING" or "DISPLAY_REQUIRED"}
+                        ? ex.Message : "PANEL_DISCONNECTED";
             }
             finally { state.DetachPanel(plan.Generation,failure); }
             if(failure!=null) await Task.Delay(450,token);

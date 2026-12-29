@@ -58,3 +58,19 @@ cu history -Id $job.taskId
 - `cu history` lists recent summaries. Add `-Id` for step details. `lastCompleted` starts at 0. `dispatch` is `notSent`, `sent` or `unknown`. `effect=unverified` means the actual outcome has yet to be verified.
 
 Follow `next=wait` by checking the task again. For `verifyTarget` take a fresh screenshot or tree. For `inspectError` inspect the error. Input may have been delivered before a timeout, disconnect, attachment failure or file save error. Avoid automatic retries. Inside a PowerShell catch block check `$_.Exception.Data['detail']` and, on save errors, `$_.Exception.Data['completed']`.
+
+### Missing screenshot context
+
+`ScreenshotContextMissing` means the driver refused this step with `dispatch=notSent`. Earlier steps may have run. Check `$_.Exception.Data['detail'].steps[-1].screenshotReason` or the corresponding step in task history.
+
+| screenshotReason | Meaning |
+| --- | --- |
+| `windowNeverRead` | The driver has not read the target window |
+| `noScreenshot` | The window was read without a usable image, for example a tree-only read |
+| `windowResized` | Window dimensions or display scale changed after capture |
+| `captureFailed` | The image capture failed |
+| `otherSession` | Another driver session holds the window image |
+| `ambiguousWindow` | The target window is ambiguous |
+| `unspecified` | The driver refused the action without a recognized reason |
+
+Check the binding and the current window. If capture is allowed, run `cu shot` for that target in the same session and verify the coordinates. For `dispatch=unknown`, check the application state before deciding on any further input.

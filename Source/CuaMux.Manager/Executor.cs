@@ -20,6 +20,7 @@ public interface IExecutor : IAsyncDisposable
     string? Generation { get; }
     IReadOnlyList<Window> Windows { get; }
     bool Simulated => true;
+    void ValidateStep(ClientStep step) { }
     Privilege Foreground => Privilege.Standard;
     Task<IReadOnlyList<Window>> ListAsync(Deadline deadline, CancellationToken token) => Task.FromResult(Windows);
     Task EnsureAsync(CancellationToken token);
@@ -37,6 +38,7 @@ public sealed class WorkerProcess(string instance, string executable, string? li
     private Process? child;
     public string? Generation => link is { Disconnected.IsCompleted: false } active ? active.Peer.Scope.Generation : null;
     public bool Simulated => library == null;
+    public void ValidateStep(ClientStep step) { if(!Simulated) desktop.ValidateStep(step); }
     public Privilege Foreground => Simulated ? Privilege.Standard : desktop.ForegroundPrivilege();
     public IReadOnlyList<Window> Windows { get; } = library==null ? [new("window", "Editor"), new("second", "Notes")] : [];
 
@@ -105,6 +107,7 @@ public sealed class WorkerProcess(string instance, string executable, string? li
         if (active == null || active.Peer.Scope.Generation != generation) throw new ProtocolException("STALE_TARGET");
         if (!Simulated)
         {
+            ValidateStep(step);
             var call=await active.SubmitAsync(new(window,generation),
                 [new Step(StepKind.Desktop,Operation:step)],deadline,token);
             return await call.Completion;

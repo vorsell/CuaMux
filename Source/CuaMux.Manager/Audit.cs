@@ -16,7 +16,7 @@ public sealed record AuditEvent(long At, string Action, string Outcome, string? 
     internal static AuditEvent Dispatching(long at,ClientStep step,string actor,string session,string job,int index,string generation)
     {
         bool input=step.Action is ActionKind.Click or ActionKind.DoubleClick or ActionKind.Drag or ActionKind.Scroll
-            or ActionKind.Press or ActionKind.Type or ActionKind.SetValue or ActionKind.MovePointer;
+            or ActionKind.ScrollControl or ActionKind.Press or ActionKind.Type or ActionKind.SetValue or ActionKind.MovePointer;
         string? space=step.Coordinate ? step.Space switch
         {
             null or "screenshot" => "screenshot",

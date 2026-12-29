@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../../CuaMux.Driver/CuaMux.Driver.csproj" />
+    <ProjectReference Include="../CuaMux.Platform.Linux/CuaMux.Platform.Linux.csproj" />
+  </ItemGroup>
+</Project>

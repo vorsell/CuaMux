@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="CuaMux.Driver.Linux" />
+    <ProjectReference Include="../../../CuaMux.Platform/CuaMux.Platform.csproj" />
+    <ProjectReference Include="../../../CuaMux.Transport/CuaMux.Transport.csproj" />
+  </ItemGroup>
+</Project>

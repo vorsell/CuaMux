@@ -20,7 +20,7 @@ if(MSVC)
     target_compile_options(CuaMuxPanelProtocol PRIVATE /utf-8 /W4 /permissive-)
 endif()
 
-option(CUAMUX_BUILD_PANEL "Build the private Windows panel executable" ${WIN32})
+option(CUAMUX_BUILD_PANEL "Build the private desktop panel executable" ${WIN32})
 if(CUAMUX_BUILD_PANEL OR BUILD_TESTING)
     find_package(Qt6 6.9 REQUIRED COMPONENTS Widgets)
     add_library(CuaMuxPanelViews STATIC
@@ -47,12 +47,18 @@ if(CUAMUX_BUILD_PANEL OR BUILD_TESTING)
 endif()
 
 if(CUAMUX_BUILD_PANEL)
-    if(NOT WIN32)
+    if(WIN32)
+        add_executable(CuaMux.Panel WIN32 App/Main.cpp App/PanelWindow.cpp Platforms/Windows/WindowsLink.cpp
+                       Platforms/Windows/WindowsTray.cpp)
+        target_link_libraries(CuaMux.Panel PRIVATE CuaMuxPanelViews advapi32 shell32 user32)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(CuaMux.Panel App/Main.cpp App/PanelWindow.cpp Platforms/Linux/LinuxLink.cpp
+                       Platforms/Linux/LinuxTray.cpp)
+        target_link_libraries(CuaMux.Panel PRIVATE CuaMuxPanelViews)
+        target_compile_options(CuaMux.Panel PRIVATE -Wall -Wextra -Wpedantic)
+    else()
         message(FATAL_ERROR "No authenticated panel transport on this platform. Build the view fixture instead.")
     endif()
-    add_executable(CuaMux.Panel WIN32 App/Main.cpp App/PanelWindow.cpp Platforms/Windows/WindowsLink.cpp
-                   Platforms/Windows/WindowsTray.cpp)
-    target_link_libraries(CuaMux.Panel PRIVATE CuaMuxPanelViews advapi32 shell32 user32)
     if(MSVC)
         target_compile_options(CuaMux.Panel PRIVATE /utf-8 /W4 /permissive-)
     endif()

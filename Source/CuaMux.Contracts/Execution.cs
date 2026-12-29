@@ -6,11 +6,16 @@ public enum Dispatch { NotSent, Sent, Unknown }
 public enum Cleanup { NotRequired, Released, Unconfirmed }
 public enum Effect { Verified, Unverified }
 public enum Evidence { ValueReadback, WindowState, TargetEvent }
+public enum ScreenshotContextReason
+{
+    WindowNeverRead, NoScreenshot, WindowResized, CaptureFailed, OtherSession, AmbiguousWindow, Unspecified
+}
 public enum Failure
 {
     Cancelled, Deadline, Stopped, TargetChanged, Unsupported, PermissionRequired,
     CapabilityUnknown, Disconnected, Skipped, Busy, InvalidReply, ExecutionFailed,
-    StaleReference, FocusRequired, BackgroundUnavailable, OutsideFrame, AttachmentLimit, AccessDenied, DesktopLocked, PointerRequired
+    StaleReference, FocusRequired, BackgroundUnavailable, OutsideFrame, AttachmentLimit, AccessDenied, DesktopLocked, PointerRequired,
+    ScreenshotContextMissing
 }
 
 public sealed record TargetRef(string WindowId, string Generation,
@@ -71,7 +76,7 @@ public sealed record Execute(Scope Scope, int StopEpoch, TargetRef Target, Step[
 public sealed record StepResult(int Index, StepStatus Status, Dispatch Dispatch,
     Cleanup Cleanup, Failure? Error = null, Effect? Effect = null, Evidence? Evidence = null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool ReadSubmitted = false) : IBody
+    bool ReadSubmitted = false, ScreenshotContextReason? ScreenshotReason = null) : IBody
 {
     public void Validate()
     {
@@ -80,6 +85,9 @@ public sealed record StepResult(int Index, StepStatus Status, Dispatch Dispatch,
         Protocol.Require((Effect == Contracts.Effect.Verified) == (Evidence != null));
         Protocol.Require(Effect is null || Dispatch == Dispatch.Sent);
         Protocol.Require((Dispatch == Dispatch.Unknown) == (Status == StepStatus.Unknown));
+        Protocol.Require((Error == Failure.ScreenshotContextMissing) == ScreenshotReason.HasValue);
+        if (ScreenshotReason.HasValue)
+            Protocol.Require(Status == StepStatus.Failed && Dispatch == Dispatch.NotSent && Cleanup == Cleanup.NotRequired);
         if (Status == StepStatus.Completed) Protocol.Require(Cleanup != Cleanup.Unconfirmed);
     }
 }
@@ -133,7 +141,8 @@ public sealed record ExecutionResult(Scope Scope, int StopEpoch, StepResult[] St
         Protocol.Require(capture == (Attachment != null), "MISMATCHED_ATTACHMENT");
     }
 
-    public static ExecutionResult Interrupted(Execute request, Failure failure, bool uncertain)
+    public static ExecutionResult Interrupted(Execute request, Failure failure, bool uncertain,
+        ScreenshotContextReason? screenshotReason = null)
     {
         var steps = request.Steps.Select((step, i) =>
         {
@@ -147,7 +156,8 @@ public sealed record ExecutionResult(Scope Scope, int StopEpoch, StepResult[] St
             return new StepResult(i, unknown ? StepStatus.Unknown : status,
                 unknown ? Dispatch.Unknown : Dispatch.NotSent,
                 unknown ? Cleanup.Unconfirmed : Cleanup.NotRequired, failure,ReadSubmitted:uncertain &&
-                (step.Operation?.Action is ActionKind.Tree or ActionKind.Capture or ActionKind.Probe || step.Operation?.ConditionalWait==true));
+                (step.Operation?.Action is ActionKind.Tree or ActionKind.Capture or ActionKind.Probe || step.Operation?.ConditionalWait==true),
+                ScreenshotReason:screenshotReason);
         }).ToArray();
         return new(request.Scope, request.StopEpoch, steps);
     }

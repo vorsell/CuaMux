@@ -36,7 +36,9 @@ if ($pic.frameActionable) {
 }
 ```
 
-默认采用宽松模式。`cu click -Space client -X 80 -Y 60` 以客户区左上角为原点，排除标题栏和边框。`window` 使用整窗左上角，`screen` 使用虚拟桌面物理像素，副屏可为负。`normalized` 将 0 到 1 映射至整窗的首尾像素。上述四种坐标可以直接输入，省略帧时不会额外截图。默认坐标系 `screenshot` 始终需要 `-Frame`，原点位于所返回图片的左上角。
+默认采用宽松模式。`cu click -Space client -X 80 -Y 60` 以客户区左上角为原点，排除标题栏和边框。`window` 使用整窗左上角，`screen` 使用虚拟桌面物理像素，副屏可为负。`normalized` 将 0 到 1 映射至整窗的首尾像素。上述四种坐标在宽松模式下可以省略 `-Frame`，CuaMux 不会自动截图。默认坐标系 `screenshot` 始终需要 `-Frame`，原点位于所返回图片的左上角。
+
+**新窗口第一次用后台坐标操作前**，建议在同一会话先执行一次 `cu shot`，局部截图也可以。Windows Driver 0.87.0 在未截图或仅执行过 `cu tree` 时，实测 `client` 单击、双击和拖动都返回 [`ScreenshotContextMissing`](Results.md#截图上下文缺失)。已有截图后，三项均可省略 `-Frame`。若操作已返回错误，先核对目标状态，避免重复输入。见[已知限制](Limitations.md)。
 
 在设置 → 操作 → 坐标与截图中选择 `input.frameMode`。`strict` 要求所有坐标输入带帧，`custom` 分别控制上述四种坐标。显式传入失效帧时，任何模式都会拒绝。`cu shot -FrameMaxAgeSeconds 15` 限制单图操作时间，默认沿用 `input.frameMaxAgeSeconds`。0 表示不随时间过期。
 
@@ -47,6 +49,7 @@ if ($pic.frameActionable) {
 | 单击、双击 | `cu click -Frame $f -X 80 -Y 60 -Button right` 支持 `left`、`middle`、`right`。`cu doubleClick -Frame $f -X 80 -Y 60` 发一次左键双击。带修饰键仅支持前台坐标左键单击加 `-Modifiers ctrl` |
 | 移针、拖动 | `cu movePointer -Foreground -Frame $f -X 80 -Y 60` 只走前台。`cu drag -Frame $f -X 80 -Y 60 -ToX 160 -ToY 60 -DurationMs 500` 的起终点使用同一坐标系，时长 0 至 10000 毫秒 |
 | 滚轮 | `cu scroll -Foreground -Frame $f -X 80 -Y 60 -Direction down -Amount 3` 每次一个方向，支持 `up`、`down`、`left`、`right`，数量 1 至 50 |
+| 控件滚动 | `cu scrollControl -Snapshot $tree.snapshot -Element $node.id -Direction down -Amount 3` 后台投递到当前可操作控件。方向和数量同滚轮。省略数量时为 3。再次操作前重新采集控件树 |
 | 键盘 | `cu type -Text 'sample'` 发送文本。`cu press -Key Z -Modifiers ctrl` 发送一次组合键，支持 `ctrl`、`shift`、`alt`、`win`。键名使用字母、数字或下划线，具体键由 Driver 识别 |
 
 表中的 `$f` 表示每次操作前核对过的 `frame.id`。发送输入后先确认结果。`dispatch=sent` 只表示已经投递。

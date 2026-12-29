@@ -58,3 +58,19 @@ cu history -Id $job.taskId
 - `cu history` 列出近期摘要。加 `-Id` 查步骤。`lastCompleted` 从 0 计，`dispatch` 可为 `notSent`、`sent` 或 `unknown`。`effect=unverified` 表示尚未验证实际效果。
 
 当 `next=wait` 时继续查任务，`verifyTarget` 时用新截图或新控件树核验，`inspectError` 时查看错误。超时、连接中断、附图或保存失败时都可能已经发生输入。不要凭错误自动重试。PowerShell 异常可能附带 `$_.Exception.Data['detail']`，保存失败时还可查 `$_.Exception.Data['completed']`。
+
+### 截图上下文缺失
+
+`ScreenshotContextMissing` 表示 Driver 明确拒绝了该步，`dispatch=notSent`。前面的步骤可能已经发生。查看 `$_.Exception.Data['detail'].steps[-1].screenshotReason` 或任务历史中的对应步骤。
+
+| screenshotReason | 含义 |
+| --- | --- |
+| `windowNeverRead` | Driver 尚未读取该窗口 |
+| `noScreenshot` | 读取过窗口但没有可用图像，例如只读了控件树 |
+| `windowResized` | 之前采图后窗口尺寸或显示缩放变了 |
+| `captureFailed` | 采图失败 |
+| `otherSession` | 另一 Driver 会话持有窗口图像 |
+| `ambiguousWindow` | 无法唯一确定对应窗口 |
+| `unspecified` | 已明确拒绝，细分原因未知 |
+
+检查绑定和窗口现状。允许采图时，在当前会话对目标执行 `cu shot` 并重新核对坐标。若 `dispatch=unknown`，应先验证应用状态，避免重复操作。

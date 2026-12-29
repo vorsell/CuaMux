@@ -41,9 +41,9 @@ public sealed partial class DesktopAdapter : IDisposable
         var id=request.Target.WindowId;
         var command=request.Steps[0];
         bool submitted=false, entered=false, readSent=false;
-        Reply Bad(Failure failure,bool uncertain=false)
+        Reply Bad(Failure failure,bool uncertain=false,ScreenshotContextReason? reason=null)
         {
-            var result=ExecutionResult.Interrupted(request,failure,uncertain && submitted);
+            var result=ExecutionResult.Interrupted(request,failure,uncertain && submitted,reason);
             if(readSent) result.Steps[0]=result.Steps[0] with {ReadSubmitted=true};
             return new(result);
         }
@@ -83,6 +83,7 @@ public sealed partial class DesktopAdapter : IDisposable
                 return Done(DesktopPayload.Encode(found));
             }
             if (op==null || op.Unsupported) return Bad(Failure.Unsupported);
+            desktop.ValidateStep(op);
             if(DriverCapabilities.FailureFor(system.SupportFor(op.Action)) is {} unavailable)
                 return Bad(unavailable);
             var target=windows.Check(id);
@@ -101,15 +102,19 @@ public sealed partial class DesktopAdapter : IDisposable
                         throw new DriverError(Failure.PermissionRequired);
                 }
                 bool accepted=false;
-                if (op.Action==ActionKind.Activate && driver.Supports("bring_to_front"))
+                if ((op.Action==ActionKind.Activate && driver.Supports("bring_to_front")) ||
+                    (op.Action is ActionKind.Move or ActionKind.Resize && system is IDriverGeometry && driver.Supports("set_window_frame")))
                 {
                     Task<JsonObject>? activation=null;
                     CheckGate(()=>
                     {
                         CheckWindow();
                         submitted=true;
-                        activation=driver.InvokeAsync("bring_to_front",
-                            new {pid=target.Info.Pid,window_id=target.Key.DriverId},token);
+                        var w=target.Info.Bounds;
+                        activation=op.Action==ActionKind.Activate ?
+                            driver.InvokeAsync("bring_to_front",new {pid=target.Info.Pid,window_id=target.Key.DriverId},token):
+                            driver.InvokeAsync("set_window_frame",new {pid=target.Info.Pid,window_id=target.Key.DriverId,
+                                x=op.X??w.X,y=op.Y??w.Y,width=op.Width??w.Width,height=op.Height??w.Height},token);
                     });
                     await activation!;
                     accepted=true;
@@ -196,7 +201,7 @@ public sealed partial class DesktopAdapter : IDisposable
             if(op.Action==ActionKind.Tree) trees[id]=tree;
             return Done(result,state:target.Info);
         }
-        catch(DriverError e) { return Bad(e.Failure,e.Failure is Failure.ExecutionFailed or Failure.Deadline or Failure.InvalidReply); }
+        catch(DriverError e) { return Bad(e.Failure,e.Uncertain,e.ScreenshotReason); }
         catch(OperationCanceledException) { return Bad(Failure.Cancelled,true); }
         catch(ProtocolException e) { return Bad(e.Message switch
         {

@@ -7,6 +7,7 @@ namespace CuaMux.Platform;
 public interface IDesktopState
 {
     bool InputAccessible();
+    void ValidateStep(ClientStep step) { }
     int ForegroundPid();
     Privilege ForegroundPrivilege();
 }

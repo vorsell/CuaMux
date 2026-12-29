@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Library,
-    [ValidateSet('Editor','Launch','Controls','Pointer','Mouse','MouseFront','Window','Foreground','Stop','StopReads','StopClicks','StopKeys','Coordinates','Thumbnails','InterruptionCheck','Lock','Sleep','ExecutorLoss','BrokerLoss','Boundary','Migration')][string]$Mode='Editor',
+    [ValidateSet('Editor','Launch','Controls','ScrollControl','Overlay','OverlayDirect','CoordinateContext','CoordinateRefusal','Pointer','Mouse','MouseFront','Window','Foreground','Stop','StopReads','StopClicks','StopKeys','Coordinates','Thumbnails','InterruptionCheck','Lock','Sleep','ExecutorLoss','BrokerLoss','Boundary','Migration')][string]$Mode='Editor',
     [switch]$PassThrough,
     [string]$CodePath,
     [int]$BoundaryPid
@@ -28,7 +28,7 @@ foreach($name in $components){
 }
 $settings=@{desktop=@{library=$Library};idleSeconds=10}
 $interruptTest=$Mode -in 'InterruptionCheck','Lock','Sleep','ExecutorLoss','BrokerLoss'
-if($interruptTest -or $Mode -in 'Migration','Thumbnails') {
+if($interruptTest -or $Mode -in 'Migration','Thumbnails','ScrollControl','Overlay','OverlayDirect','CoordinateContext','CoordinateRefusal') {
     $settings.sounds=@{enabled=$false}
     $settings.idleSeconds=120
     $settings.gui=@{startup='off'}
@@ -68,7 +68,11 @@ try {
     $started=& $cu start
     $online=$true
     Assert-Check (!$started.simulated) 'Unexpected simulation'
-    if ($Mode -eq 'Migration') {
+    if ($Mode -in 'Overlay','OverlayDirect') {
+        . (Join-Path $PSScriptRoot 'Test-Overlay.ps1')
+    } elseif ($Mode -in 'CoordinateContext','CoordinateRefusal') {
+        . (Join-Path $PSScriptRoot 'Test-CoordinateContext.ps1')
+    } elseif ($Mode -eq 'Migration') {
         & (Join-Path $PSScriptRoot 'Test-EditorMigration.ps1') -Root $test -CodePath $CodePath -Entry $cu
     } elseif ($Mode -eq 'Boundary') {
         Assert-Check ($BoundaryPid -gt 0 -and (Get-Process -Id $BoundaryPid).ProcessName -eq 'Code') 'Expected a specific Code process'
@@ -138,6 +142,7 @@ try {
         } else {
             $flag=switch($Mode) {
                 'StopReads' {'--large'}
+                'ScrollControl' {'--list'}
                 {$_ -in 'Lock','Sleep'} {'--interruption'}
                 'Thumbnails' {'--thumbnails'}
                 default {'--fixture'}
@@ -220,6 +225,24 @@ try {
                 $late.execution.lastDispatchTick -le $late.stop.blockedTick) 'Stop dispatch'
             if($Mode -eq 'StopClicks'){Assert-Check ($c.clicks -in 2,3) 'Unexpected click count'}
             $null=& $cu resume -Epoch $halt.epoch
+        }
+        if($Mode -eq 'ScrollControl'){
+            $list=Get-Node 'Fixture List'
+            $reply=& $cu scrollControl @list -Direction down -Amount 3
+            $after=Read-Counts
+            Assert-Check ($after.firstRow -gt $start.firstRow -and $after.otherRow -eq $start.otherRow -and $after.activations -eq $start.activations) 'No scroll or unexpected focus change'
+            Assert-Check ($reply.steps[0].dispatch -eq 'sent' -and $reply.steps[0].effect -eq 'unverified') 'Unexpected delivery report'
+            try { $null=& $cu scrollControl @list -Direction up; throw 'Reused old token' }
+            catch { if($_.Exception.Message -ne 'STALE_REFERENCE'){throw} }
+            $fresh=Get-Node 'Fixture List'
+            $null=& $cu scrollControl @fresh -Direction up -Amount 3
+            $last=Read-Counts
+            Assert-Check ($last.firstRow -lt $after.firstRow -and $last.activations -eq $start.activations) 'Fresh reference scroll failed'
+            $other=Get-Node 'Another List'
+            $null=& $cu scrollControl @other -Direction down -Amount 1
+            $second=Read-Counts
+            Assert-Check ($second.otherRow -gt $start.otherRow -and $second.firstRow -eq $last.firstRow -and $second.activations -eq $start.activations) 'Wrong scroll target'
+            Record-Check "PASS scrollControl firstRow=$($start.firstRow)/$($after.firstRow)/$($last.firstRow) otherRow=$($start.otherRow)/$($second.otherRow) stale rejected, no activation"
         }
         if($Mode -eq 'Controls'){
             $button=Get-Node 'Fixture Count'
@@ -415,7 +438,7 @@ try {
             Record-Check "Foreground window point requested=$($x+212),$y received=$($end.hitX),$($end.hitY)"
             Assert-Check ($end.hitX -eq ($x+212) -and $end.hitY -eq $y) 'Ctrl click origin'
             Assert-Check ($end.CtrlFlag -eq $double.CtrlFlag+1 -and $end.CtrlKey -eq $double.CtrlKey+1 -and $end.press -eq $double.press+1) 'Ctrl not received'
-            Record-Check 'PASS real pointer and hover, one double_click, Ctrl held and MK_CONTROL on click'
+            Record-Check 'PASS real pointer and hover, one double click, Ctrl held and MK_CONTROL on click'
         }
         if($Mode -eq 'Mouse'){
             $first=& $cu shot -Preset small
@@ -428,7 +451,7 @@ try {
             $events=Read-Counts
             Assert-Check ($events.press -eq 2 -and $events.release -eq 2 -and $events.Doubles -eq 1 -and
                 $observed.steps.Count -eq 2 -and $observed.base64.Length -gt 100) 'Double click or post-image missing'
-            Record-Check 'PASS one background double_click, two downs, two ups, one double event, JPEG and no fallback'
+            Record-Check 'PASS one background double click, two downs, two ups, one double event, JPEG and no fallback'
         }
         if($Mode -in 'Pointer','Stop'){
             $first=& $cu shot

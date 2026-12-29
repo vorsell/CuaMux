@@ -1,5 +1,7 @@
 # CuaMux 0.5.2-dev · 使用指南 / Guides
 
+[Linux 后台与 Qt 试用](Linux.md) · [Linux Manager and Qt](Linux.md#english)
+
 从源码运行请先看 [Windows Driver](Driver.md)。以下命令使用项目根目录下的 PowerShell 7 模块。首次连接请先确认执行端类型和目标窗口。
 
 For desktop control, follow the [Windows Driver guide](Driver.md#english). The examples use PowerShell 7 from the repository root. Check the executor and the target window before sending input.
@@ -13,6 +15,6 @@ For desktop control, follow the [Windows Driver guide](Driver.md#english). The e
 | [后台、服务与暂停恢复](Cn/Operations.md) | [Manager, services and stopping work](En/Operations.md) | `gui` · `pause` · `emergency` · `standby` · `stop` |
 | [权限、审批与管理员操作](Cn/Permissions.md) | [Permissions, approval and elevation](En/Permissions.md) | `settings` · `assist` · `request` · `confirm` · `review` · `revoke` |
 | [添加面板翻译](Languages.md) | [Add a panel language](Languages.md#english) | `Test-Languages.ps1` |
-| [已知限制](Cn/Limitations.md) | [Known limitations](En/Limitations.md) | Windows x64 · Driver 0.76.8 |
+| [已知限制](Cn/Limitations.md) | [Known limitations](En/Limitations.md) | Windows x64 · [Driver 0.87.0](Driver.md) |
 
 [本机协议与消息样例 / Local protocol and message examples](../Protocol/Examples/README.md)

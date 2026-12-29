@@ -61,7 +61,8 @@ public sealed record ClientStep(ActionKind Action, int? DelayMs = null, bool For
         if(ToX.HasValue) FrameGeometry.Validate(ToX.Value,ToY!.Value,Space);
         Protocol.Require(Action == ActionKind.Resize
             ? Width is >= 1 and <= 32768 && Height is >= 1 and <= 32768 : Width == null && Height == null);
-        Protocol.Require(Action == ActionKind.Scroll
+        Protocol.Require(Action != ActionKind.ScrollControl || Element!=null,"REFERENCE_REQUIRED");
+        Protocol.Require(Action is ActionKind.Scroll or ActionKind.ScrollControl
             ? Direction is "up" or "down" or "left" or "right" && Amount is null or (>= 1 and <= 50)
             : Direction == null && Amount == null);
         Protocol.Require(Button == null || Action is ActionKind.Click or ActionKind.Drag &&
@@ -74,7 +75,7 @@ public sealed record ClientStep(ActionKind Action, int? DelayMs = null, bool For
         Protocol.Require(Action is ActionKind.SetValue or ActionKind.Type ? Text is { Length: <= 8192 } : Text == null);
         Protocol.Require(Action != ActionKind.SetValue || Element != null);
         Protocol.Require(!Guarded || Action is ActionKind.Click or ActionKind.Press or ActionKind.Type
-            or ActionKind.Drag or ActionKind.Scroll or ActionKind.MovePointer or ActionKind.DoubleClick or ActionKind.SetValue);
+            or ActionKind.Drag or ActionKind.Scroll or ActionKind.MovePointer or ActionKind.DoubleClick or ActionKind.SetValue or ActionKind.ScrollControl);
         Protocol.Require(IntervalMs == null || (ConditionalWait || Guarded) && IntervalMs is >= 20 and <= 10000);
         Protocol.Require(Samples == null || Action == ActionKind.WaitStable && Samples is >= 2 and <= 100);
         Protocol.Require(Region == null || (Action == ActionKind.Capture || VisualWait) && Region is [>= 0, >= 0, > 0, > 0]);
